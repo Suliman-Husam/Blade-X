@@ -20,6 +20,7 @@ process.env.TURSO_AUTH_TOKEN = 'local-test-token';
 const express = (await import('express')).default;
 const { initDatabase } = await import('../src/database.js');
 const robrunDb = await import('../src/robrun/database.js');
+const featureDb = await import('../src/robrun/featuresDatabase.js');
 const { registerRobrunRoutes } = await import('../src/robrun/dashboard.js');
 
 const AUTH_HEADER = 'x-test-user';
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
 
   await initDatabase();
   await robrunDb.initRobrunDatabase();
+  await featureDb.initRobrunFeatureDatabase();
   await robrunDb.saveRobrunSettings({
     title: 'HTTP Robrun',
     description: 'Route test',
@@ -249,6 +251,56 @@ async function main(): Promise<void> {
       assert.equal(check.status, 503);
       const move = await send('POST', '/api/robrun/panel/channel', { channelId: '123456789012345678' });
       assert.equal(move.status, 400);
+    });
+
+    await test('feature settings persist through /api/robrun/features', async () => {
+      const before = await get('/api/robrun/features');
+      assert.equal(before.status, 200);
+      assert.equal(before.json.ok, true);
+      assert.match(before.json.features.settlement.title, /Settlement/);
+
+      const saved = await send('PUT', '/api/robrun/features', {
+        features: {
+          settlement: { level: '7', areas: [{ id: 'x1', name: 'Zone X', number: 4 }] },
+          info: { title: 'Live Info' },
+        },
+      });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.json.features.settlement.level, '7');
+      assert.equal(saved.json.features.settlement.areas[0].name, 'Zone X');
+      assert.equal(saved.json.features.info.title, 'Live Info');
+
+      const after = await get('/api/robrun/features');
+      assert.equal(after.json.features.settlement.level, '7');
+    });
+
+    await test('announcement draft/send guard and request logs work', async () => {
+      const created = await send('POST', '/api/robrun/announcements', {
+        title: 'ROB RUN news',
+        content: 'Settlement updated',
+        channelId: '123456789012345678',
+      });
+      assert.equal(created.status, 200);
+      const id = created.json.announcement.id;
+      assert.ok(id);
+
+      const list = await get('/api/robrun/announcements');
+      assert.ok(list.json.announcements.some((a: any) => a.id === id));
+
+      // No bot client in this harness: sending must fail cleanly.
+      const sendNow = await send('POST', `/api/robrun/announcements/${id}/send`, {});
+      assert.equal(sendNow.status, 400);
+      assert.equal(sendNow.json.ok, false);
+
+      const del = await send('DELETE', `/api/robrun/announcements/${id}`);
+      assert.equal(del.status, 200);
+
+      const clan = await get('/api/robrun/clan-requests');
+      assert.equal(clan.status, 200);
+      assert.ok(Array.isArray(clan.json.requests));
+      const help = await get('/api/robrun/help-requests');
+      assert.equal(help.status, 200);
+      assert.ok(Array.isArray(help.json.requests));
     });
 
     await test('GET /api/robrun/live drives auto-refresh: joins, counts and time-based expiry', async () => {

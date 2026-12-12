@@ -19,8 +19,10 @@ process.env.TURSO_AUTH_TOKEN = 'local-test-token';
 
 const { initDatabase } = await import('../src/database.js');
 const robrunDb = await import('../src/robrun/database.js');
+const featureDb = await import('../src/robrun/featuresDatabase.js');
 const panel = await import('../src/robrun/panel.js');
 const manager = await import('../src/robrun/manager.js');
+const autoJoin = await import('../src/robrun/autoJoin.js');
 const types = await import('../src/robrun/types.js');
 
 const HOUR = 3_600_000;
@@ -91,9 +93,11 @@ async function main(): Promise<void> {
 
   await initDatabase();
   await robrunDb.initRobrunDatabase();
+  await featureDb.initRobrunFeatureDatabase();
 
   await test('idempotent init: running the migration twice is safe', async () => {
     await robrunDb.initRobrunDatabase();
+    await featureDb.initRobrunFeatureDatabase();
   });
 
   await test('default settings are seeded and merge with defaults', async () => {
@@ -302,7 +306,7 @@ async function main(): Promise<void> {
       });
       const json = JSON.stringify(view.container.toJSON());
       assert.match(json, /Currently no server/);
-      assert.doesNotMatch(json, /Members Joined|Members:|Server Age|Remaining|Server Code|Join Now|robrun:join/);
+      assert.doesNotMatch(json, /Members Joined|Members:|Server Age|Remaining|Server Code|Settlement|Join Now|robrun:(join|info|help|clan)/);
       assert.equal(view.files.length, 0);
       assert.equal(view.isActive, false);
     }
@@ -328,7 +332,11 @@ async function main(): Promise<void> {
     assert.match(json, /Server Age/);
     assert.match(json, /Remaining/);
     assert.match(json, /مفتوح/);
+    assert.match(json, /Settlement/);
     assert.match(json, /robrun:join/);
+    assert.match(json, /robrun:info/);
+    assert.match(json, /robrun:help/);
+    assert.match(json, /robrun:clan/);
     assert.equal(view.isActive, true);
   });
 
@@ -390,11 +398,132 @@ async function main(): Promise<void> {
     assert.equal((await robrunDb.getRobrunSettings()).panel_message_id, secondId);
   });
 
+  await test('feature config persists, merges and sanitizes values', async () => {
+    const saved = await featureDb.saveRobrunFeatures({
+      settlement: {
+        level: '4',
+        areas: [
+          { id: 'a1', name: 'North Base', number: 1 },
+          { id: 'a2', name: 'South Base', number: 2 },
+          { id: 'a1', name: 'duplicate id', number: 9 },
+        ],
+      },
+      autoJoin: {
+        enabled: true,
+        voiceChannelIds: ['123456789012345678', 'not-an-id'],
+      },
+      help: { cooldownSeconds: 999999 },
+    });
+    assert.equal(saved.settlement.level, '4');
+    assert.deepEqual(saved.settlement.areas.map((a) => a.name), ['North Base', 'South Base']);
+    assert.deepEqual(saved.autoJoin.voiceChannelIds, ['123456789012345678']);
+    assert.equal(saved.help.cooldownSeconds, 86_400);
+    const reloaded = await featureDb.getRobrunFeatures();
+    assert.equal(reloaded.settlement.areas.length, 2);
+    assert.equal(reloaded.autoJoin.enabled, true);
+  });
+
+  await test('auto-join grants only track roles granted by the system', async () => {
+    const sessionId = 900001;
+    assert.equal(await featureDb.addAutoJoinGrant({ sessionId, userId: '111111111111111111', roleId: '222222222222222222' }), true);
+    assert.equal(await featureDb.addAutoJoinGrant({ sessionId, userId: '111111111111111111', roleId: '222222222222222222' }), false);
+    const grants = await featureDb.listAutoJoinGrants(sessionId);
+    assert.equal(grants.length, 1);
+    await featureDb.deleteAutoJoinGrant(sessionId, '111111111111111111', '222222222222222222');
+    assert.equal((await featureDb.listAutoJoinGrants(sessionId)).length, 0);
+  });
+
+  await test('session end removes only roles granted by auto-join', async () => {
+    const sessionId = 900005;
+    const grantedRole = '333333333333333333';
+    const preExistingRole = '444444444444444444';
+    const removed: string[] = [];
+    const roleCache = new Map<string, any>([
+      [grantedRole, { id: grantedRole }],
+      [preExistingRole, { id: preExistingRole }],
+    ]);
+    const member: any = {
+      roles: {
+        cache: roleCache,
+        remove: async (id: string) => { removed.push(id); roleCache.delete(id); },
+      },
+    };
+    const guild: any = { members: { cache: new Map([['111111111111111111', member]]), fetch: async () => member } };
+    const client: any = { guilds: { cache: new Map([[process.env.GUILD_ID!, guild]]) } };
+
+    await featureDb.addAutoJoinGrant({ sessionId, userId: '111111111111111111', roleId: grantedRole });
+    await autoJoin.releaseAutoJoinRoles(client, sessionId);
+    assert.deepEqual(removed, [grantedRole]);
+    assert.equal(roleCache.has(preExistingRole), true);
+    assert.equal((await featureDb.listAutoJoinGrants(sessionId)).length, 0);
+  });
+
+  await test('session text/forum channels are stored once and locked once', async () => {
+    const sessionId = 900002;
+    await featureDb.upsertSessionChannels({ sessionId, textChannelId: '111111111111111111', forumChannelId: '222222222222222222', forumThreadId: '333333333333333333' });
+    await featureDb.upsertSessionChannels({ sessionId, textChannelId: '111111111111111111' });
+    const row = await featureDb.getSessionChannels(sessionId);
+    assert.equal(row?.text_channel_id, '111111111111111111');
+    assert.equal(row?.forum_thread_id, '333333333333333333');
+    assert.equal(row?.locked_at, null);
+    await featureDb.markSessionChannelsLocked(sessionId);
+    assert.ok((await featureDb.getSessionChannels(sessionId))?.locked_at);
+  });
+
+  await test('clan request confirmation is atomic and recorded once', async () => {
+    const created = await featureDb.createClanRequest({
+      sessionId: 900003,
+      discordId: '111111111111111111',
+      username: 'clanner',
+      gamePlayerId: 'PLAYER-FEATURE-1',
+    });
+    assert.equal(created.duplicate, false);
+    assert.ok(created.request);
+    const duplicate = await featureDb.createClanRequest({
+      sessionId: 900003,
+      discordId: '111111111111111111',
+      gamePlayerId: 'PLAYER-FEATURE-1',
+    });
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(await featureDb.markClanRequestInvited(created.request!.id, 'admin (1)'), true);
+    assert.equal(await featureDb.markClanRequestInvited(created.request!.id, 'admin2 (2)'), false);
+    const after = await featureDb.getClanRequest(created.request!.id);
+    assert.equal(after?.status, 'invited');
+    assert.equal(after?.reviewed_by, 'admin (1)');
+  });
+
+  await test('help requests keep history and the latest timestamp per user', async () => {
+    const first = await featureDb.createHelpRequest({ sessionId: 900004, userId: '111111111111111111', type: 'self_raid', details: 'base under attack' });
+    assert.ok(first.created_at > 0);
+    const last = await featureDb.getLastHelpRequest(process.env.GUILD_ID!, '111111111111111111');
+    assert.equal(last?.id, first.id);
+    const list = await featureDb.listHelpRequests(10);
+    assert.ok(list.some((r) => r.id === first.id));
+  });
+
+  await test('announcements are stored, sent once and deletable', async () => {
+    const a = await featureDb.createAnnouncement({ title: 'Maintenance', content: 'ROB RUN update', channelId: '123456789012345678' });
+    const list = await featureDb.listAnnouncements(10);
+    assert.ok(list.some((row) => row.id === a.id));
+    await featureDb.markAnnouncementSent(a.id, '999999999999999999');
+    const sent = await featureDb.getAnnouncement(a.id);
+    assert.equal(sent?.message_id, '999999999999999999');
+    assert.ok(sent?.sent_at);
+    await featureDb.deleteAnnouncement(a.id);
+    assert.equal(await featureDb.getAnnouncement(a.id), undefined);
+  });
+
   await test('only Robrun tables are added by the module', async () => {
     const { dbClient } = await import('../src/database.js');
     const tables = await dbClient.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'robrun_%' ORDER BY name");
     assert.deepEqual(tables.rows.map((r) => String(r.name)), [
+      'robrun_announcements',
+      'robrun_autojoin_grants',
+      'robrun_clan_requests',
+      'robrun_feature_settings',
+      'robrun_help_requests',
       'robrun_participants',
+      'robrun_session_channels',
       'robrun_sessions',
       'robrun_settings',
     ]);

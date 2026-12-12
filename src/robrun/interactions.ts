@@ -2,23 +2,107 @@
 // Blade X — Robrun Manager · Discord interactions
 // ============================================================
 import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
   Events,
   MessageFlags,
+  TextDisplayBuilder,
   type ButtonInteraction,
   type Client,
   type Interaction,
 } from 'discord.js';
 import { config } from '../config.js';
+import {
+  countRobrunParticipants,
+  getActiveRobrunSession,
+  getRobrunSettings,
+} from './database.js';
+import { getRobrunFeatures } from './featuresDatabase.js';
+import { handleRobrunFeatureInteraction } from './featuresInteractions.js';
+import { handleRobrunVoiceState } from './autoJoin.js';
+import { formatAgeAndRemaining, getEffectiveStatus } from './panel.js';
 import { joinRobrunSession, startRobrunScheduler } from './manager.js';
 
 const JOIN_CUSTOM_ID = 'robrun:join';
 
-async function handleJoin(interaction: ButtonInteraction, client: Client): Promise<void> {
-  if (interaction.guildId !== config.guildId) {
-    await interaction.reply({ content: '❌ هذا الزر لا يخص هذا السيرفر.', flags: MessageFlags.Ephemeral });
+function simpleContainer(text: string, color = 0x5865f2): ContainerBuilder {
+  return new ContainerBuilder()
+    .setAccentColor(color)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+}
+
+async function showJoinConfirmation(
+  interaction: ButtonInteraction,
+  client: Client,
+): Promise<void> {
+  const features = await getRobrunFeatures();
+  const session = await getActiveRobrunSession();
+  const settings = await getRobrunSettings();
+  if (!session) {
+    const result = await joinRobrunSession(client, {
+      userId: interaction.user.id,
+      username: interaction.user.username,
+      displayName: interaction.member && 'displayName' in interaction.member
+        ? String((interaction.member as any).displayName ?? interaction.user.username)
+        : interaction.user.username,
+      avatarUrl: interaction.user.displayAvatarURL({ size: 128, extension: 'png' }),
+      messageId: interaction.message?.id ?? null,
+      isBot: interaction.user.bot,
+    });
+    await interaction.reply({ content: result.message || '❌ لا يوجد سيرفر متاح.', flags: MessageFlags.Ephemeral });
     return;
   }
 
+  const joinedCount = await countRobrunParticipants(session.id);
+  const status = getEffectiveStatus(session);
+  const active = status === 'active';
+  const times = formatAgeAndRemaining(
+    Math.max(0, Date.now() - session.started_at),
+    Math.max(0, session.expires_at - Date.now()),
+  );
+
+  const container = new ContainerBuilder()
+    .setAccentColor(active ? 0x57f287 : 0xed4245)
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`## 🎮 ${features.join.confirmTitle}`),
+      new TextDisplayBuilder().setContent(features.join.confirmText.slice(0, 1900)),
+      new TextDisplayBuilder().setContent([
+        `**Session:** #${session.id}`,
+        `**Server Code:** \`${session.server_code || settings.server_code || '—'}\``,
+        `**Members Joined:** ${joinedCount}`,
+        `**Server Age:** ${times.age}`,
+        `**Remaining:** ${times.remaining}`,
+        `**Server Status:** ${active ? settings.texts.status_active || 'Active' : settings.texts[`status_${status}`] || status}`,
+      ].join('\n')),
+    );
+
+  const confirm = new ButtonBuilder()
+    .setCustomId(`robrun:join:confirm:${session.id}`)
+    .setLabel(features.join.confirmButton.slice(0, 80))
+    .setStyle(ButtonStyle.Success)
+    .setDisabled(!active);
+  const cancel = new ButtonBuilder()
+    .setCustomId('robrun:join:cancel')
+    .setLabel(features.join.cancelButton.slice(0, 80))
+    .setStyle(ButtonStyle.Secondary);
+  container.addActionRowComponents(
+    new ActionRowBuilder<ButtonBuilder>().addComponents(confirm, cancel),
+  );
+
+  await interaction.reply({
+    components: [container],
+    flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+  });
+}
+
+async function performJoin(
+  interaction: ButtonInteraction,
+  client: Client,
+  expectedSessionId?: number,
+): Promise<void> {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await joinRobrunSession(client, {
     userId: interaction.user.id,
     username: interaction.user.username,
@@ -28,6 +112,7 @@ async function handleJoin(interaction: ButtonInteraction, client: Client): Promi
     avatarUrl: interaction.user.displayAvatarURL({ size: 128, extension: 'png' }),
     messageId: interaction.message?.id ?? null,
     isBot: interaction.user.bot,
+    expectedSessionId: expectedSessionId ?? null,
   });
 
   const fallback: Record<string, string> = {
@@ -40,24 +125,57 @@ async function handleJoin(interaction: ButtonInteraction, client: Client): Promi
     stale: '❌ هذه اللوحة لم تعد فعالة.',
     error: '❌ تعذّر إكمال التسجيل.',
   };
-
   const content = (result.message || '').trim() || fallback[result.outcome] || fallback.error;
-  await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+  await interaction.editReply({ content });
+}
+
+async function handleJoin(interaction: ButtonInteraction, client: Client): Promise<void> {
+  if (interaction.guildId !== config.guildId) {
+    await interaction.reply({ content: '❌ هذا الزر لا يخص هذا السيرفر.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  const id = interaction.customId;
+  if (id === 'robrun:join:cancel') {
+    await interaction.update({
+      components: [simpleContainer('تم إلغاء الانضمام.', 0x636366)],
+    });
+    return;
+  }
+  if (id.startsWith('robrun:join:confirm:')) {
+    const expected = Number(id.split(':')[3]);
+    await performJoin(interaction, client, Number.isFinite(expected) ? expected : undefined);
+    return;
+  }
+
+  const features = await getRobrunFeatures();
+  if (features.join.confirmEnabled) {
+    await showJoinConfirmation(interaction, client);
+    return;
+  }
+  await performJoin(interaction, client);
 }
 
 export function registerRobrun(client: Client): void {
   client.on(Events.InteractionCreate, async (interaction: Interaction) => {
-    if (!interaction.isButton()) return;
-    if (interaction.customId !== JOIN_CUSTOM_ID) return;
+    const customId = (interaction as any).customId as string | undefined;
+    if (!customId?.startsWith('robrun:')) return;
 
     try {
-      await handleJoin(interaction, client);
+      if (await handleRobrunFeatureInteraction(interaction, client)) return;
+      if (interaction.isButton() && customId.startsWith(JOIN_CUSTOM_ID)) {
+        await handleJoin(interaction, client);
+      }
     } catch (e) {
-      console.error('[Robrun] ❌ join interaction failed:', e);
+      console.error('[Robrun] ❌ interaction failed:', e);
       if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-        await interaction.reply({ content: '❌ حدث خطأ أثناء التسجيل.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        await interaction.reply({ content: '❌ حدث خطأ أثناء العملية.', flags: MessageFlags.Ephemeral }).catch(() => {});
       }
     }
+  });
+
+  client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+    void handleRobrunVoiceState(client, oldState, newState);
   });
 
   if (client.isReady()) {

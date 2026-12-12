@@ -16,6 +16,10 @@ import {
 } from 'discord.js';
 import { config } from '../config.js';
 import {
+  DEFAULT_ROBRUN_FEATURES,
+  type RobrunFeatureConfig,
+} from './features.js';
+import {
   ROBRUN_DURATION_MS,
   type RobrunSession,
   type RobrunSettings,
@@ -30,7 +34,24 @@ export interface RobrunPanelView {
 /** The only content shown while no Robrun session is active. */
 export const ROBRUN_NO_SERVER_LINE = '🔴 **Server Status:** Currently no server';
 
+export const ROBRUN_BUTTON_IDS = {
+  join: 'robrun:join',
+  info: 'robrun:info',
+  help: 'robrun:help',
+  clan: 'robrun:clan',
+} as const;
+
 type RobrunEffectiveStatus = 'active' | 'expired' | 'ended' | 'unavailable';
+
+/** Settlement block rendered directly below Remaining. */
+export function buildSettlementText(features: RobrunFeatureConfig): string {
+  const s = features.settlement;
+  if (!s.enabled) return '';
+  const lines = [`**🏘️ ${s.title || 'Settlement'}**`];
+  if (s.level) lines.push(`**Level:** ${s.level}`);
+  for (const area of s.areas) lines.push(`> **#${area.number}** · ${area.name}`);
+  return lines.join('\n');
+}
 
 function getGuild(client: Client) {
   return client?.guilds?.cache?.get(config.guildId);
@@ -178,9 +199,11 @@ export function buildRobrunPanelPayload(input: {
   session: RobrunSession | null;
   joinedCount: number;
   image: { data: Buffer | null; mime: string | null };
+  features?: RobrunFeatureConfig;
   now?: number;
 }): RobrunPanelView {
   const { client, settings, session, joinedCount, image } = input;
+  const features = input.features ?? DEFAULT_ROBRUN_FEATURES;
   const now = input.now ?? Date.now();
   const status = getEffectiveStatus(session, now);
 
@@ -250,8 +273,9 @@ export function buildRobrunPanelPayload(input: {
   const membersLine = renderTemplate(settings.texts.members, vars);
   const ageLine = renderTemplate(settings.texts.age, vars);
   const remainingLine = renderTemplate(settings.texts.remaining, vars);
+  const settlementText = buildSettlementText(features);
   const statusLine = renderTemplate(settings.texts.status, vars);
-  for (const line of [membersLine, ageLine, remainingLine, statusLine]) {
+  for (const line of [membersLine, ageLine, remainingLine, settlementText, statusLine]) {
     if (line) lines.push(line);
   }
 
@@ -262,18 +286,48 @@ export function buildRobrunPanelPayload(input: {
 
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
 
-  // 5) Join button (fixed customId — never user-configurable)
-  const label = (settings.button_label || 'Join Server').slice(0, 80);
-  const emoji = resolveEmoji(client, settings.button_emoji || settings.emojis.join);
-  const button = new ButtonBuilder()
-    .setCustomId('robrun:join')
-    .setLabel(label || 'Join Server')
+  // 5) Main action buttons (fixed customIds — never user-configurable)
+  const buttons: ButtonBuilder[] = [];
+  const joinLabel = (settings.button_label || 'Join Server').slice(0, 80);
+  const joinEmoji = resolveEmoji(client, settings.button_emoji || settings.emojis.join);
+  const joinButton = new ButtonBuilder()
+    .setCustomId(ROBRUN_BUTTON_IDS.join)
+    .setLabel(joinLabel || 'Join Server')
     .setStyle(toButtonStyle(settings.button_style))
     .setDisabled(false);
-  if (emoji) {
-    try { button.setEmoji(emoji); } catch { /* ignore invalid emoji */ }
+  if (joinEmoji) {
+    try { joinButton.setEmoji(joinEmoji); } catch { /* ignore invalid emoji */ }
   }
-  container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(button));
+  buttons.push(joinButton);
+
+  const addExtraButton = (
+    customId: string,
+    label: string,
+    emojiRaw: string,
+    style: ButtonStyle,
+  ): void => {
+    const btn = new ButtonBuilder()
+      .setCustomId(customId)
+      .setLabel((label || 'Button').slice(0, 80))
+      .setStyle(style);
+    const emoji = resolveEmoji(client, emojiRaw);
+    if (emoji) {
+      try { btn.setEmoji(emoji); } catch { /* ignore invalid emoji */ }
+    }
+    buttons.push(btn);
+  };
+
+  if (features.info.enabled) {
+    addExtraButton(ROBRUN_BUTTON_IDS.info, features.info.buttonLabel, features.info.emoji, ButtonStyle.Secondary);
+  }
+  if (features.help.enabled) {
+    addExtraButton(ROBRUN_BUTTON_IDS.help, features.help.buttonLabel, features.help.buttonEmoji, ButtonStyle.Danger);
+  }
+  if (features.clan.enabled) {
+    addExtraButton(ROBRUN_BUTTON_IDS.clan, features.clan.buttonLabel, features.clan.buttonEmoji, ButtonStyle.Success);
+  }
+
+  container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons.slice(0, 5)));
 
   // 6) Footer
   const footer = renderTemplate(settings.footer_text || settings.texts.panel_footer || '', vars);

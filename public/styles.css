@@ -1009,3 +1009,44 @@ button {
   justify-content: center;
   font-size: 14px;
 }
+.rb-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 6px 0;
+}
+.rb-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.rb-check input { width: auto; }
+.rb-settlement-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.rb-settlement-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+}
+.rb-settlement-row input[data-area-name] { flex: 1; min-width: 180px; }
+.rb-subpanel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  background: var(--bg-elev-2);
+}
+.rb-subtitle {
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}

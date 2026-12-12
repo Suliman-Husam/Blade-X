@@ -34,6 +34,20 @@ import {
   validateRobrunChannel,
 } from './manager.js';
 import { formatSessionDuration } from './panel.js';
+import { DEFAULT_ROBRUN_FEATURES } from './features.js';
+import {
+  createAnnouncement,
+  deleteAnnouncement,
+  getAnnouncement,
+  getLatestSessionChannels,
+  getRobrunFeatures,
+  listAnnouncements,
+  listClanRequests,
+  listHelpRequests,
+  markAnnouncementSent,
+  saveRobrunFeatures,
+} from './featuresDatabase.js';
+import { sendRobrunAnnouncement } from './announcements.js';
 import {
   BUTTON_STYLES,
   DEFAULT_EMOJIS,
@@ -163,6 +177,109 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
       console.error('[Robrun] ❌ live:', e);
       res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
     }
+  });
+
+  // ----------------------------------------------------------
+  // Feature configuration (channels, auto-join, info/help, settlement, clan)
+  // ----------------------------------------------------------
+  app.get('/api/robrun/features', ...guards, async (_req: Request, res: Response) => {
+    try {
+      res.json({
+        ok: true,
+        features: await getRobrunFeatures(),
+        defaults: DEFAULT_ROBRUN_FEATURES,
+        sessionChannels: (await getLatestSessionChannels()) ?? null,
+      });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.put('/api/robrun/features', ...guards, async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const patch = body.features && typeof body.features === 'object' ? body.features : body;
+      const features = await saveRobrunFeatures(patch);
+      const result = await refreshRobrunPanel(getClient());
+      res.json({ ok: true, features, panelUpdated: result.ok, panelError: result.error });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  // ----------------------------------------------------------
+  // Announcements (independent from the main panel)
+  // ----------------------------------------------------------
+  app.get('/api/robrun/announcements', ...guards, async (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, announcements: await listAnnouncements(200) });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.post('/api/robrun/announcements', ...guards, async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (!title && !content) { res.status(400).json({ ok: false, error: 'العنوان أو المحتوى مطلوب.' }); return; }
+    if (title.length > 256 || content.length > 3900) { res.status(400).json({ ok: false, error: 'النص أطول من الحد المسموح.' }); return; }
+    const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
+    if (channelId && !/^\d{17,20}$/.test(channelId)) { res.status(400).json({ ok: false, error: 'Channel ID غير صالح.' }); return; }
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    if (imageUrl && !isHttpUrl(imageUrl)) { res.status(400).json({ ok: false, error: 'imageUrl يجب أن يكون رابط http(s) صالحًا.' }); return; }
+    const mention = typeof body.mention === 'string' ? body.mention.trim().slice(0, 500) : '';
+    try {
+      const announcement = await createAnnouncement({
+        title, content,
+        imageUrl: imageUrl || null,
+        emoji: typeof body.emoji === 'string' ? body.emoji.trim().slice(0, 100) : null,
+        channelId: channelId || null,
+        mention: mention || null,
+        createdBy: sessionUser(req)?.username ?? null,
+      });
+      res.json({ ok: true, announcement });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.post('/api/robrun/announcements/:id/send', ...guards, async (req: Request, res: Response) => {
+    try {
+      const announcement = await getAnnouncement(Number(req.params.id));
+      if (!announcement) { res.status(404).json({ ok: false, error: 'not found' }); return; }
+      if (announcement.sent_at) { res.status(400).json({ ok: false, error: 'تم إرسال هذا الإعلان مسبقًا.' }); return; }
+      const client = getClient();
+      if (!client) { res.status(400).json({ ok: false, error: 'البوت غير جاهز.' }); return; }
+      const sent = await sendRobrunAnnouncement(client, announcement);
+      if (!sent.ok || !sent.messageId) { res.status(400).json({ ok: false, error: sent.error ?? 'failed' }); return; }
+      await markAnnouncementSent(announcement.id, sent.messageId);
+      res.json({ ok: true, messageId: sent.messageId, announcement: await getAnnouncement(announcement.id) });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.delete('/api/robrun/announcements/:id', ...guards, async (req: Request, res: Response) => {
+    try {
+      await deleteAnnouncement(Number(req.params.id));
+      res.json({ ok: true });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  // ----------------------------------------------------------
+  // Clan / help request logs
+  // ----------------------------------------------------------
+  app.get('/api/robrun/clan-requests', ...guards, async (_req: Request, res: Response) => {
+    try { res.json({ ok: true, requests: await listClanRequests(200) }); }
+    catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
+  });
+
+  app.get('/api/robrun/help-requests', ...guards, async (_req: Request, res: Response) => {
+    try { res.json({ ok: true, requests: await listHelpRequests(200) }); }
+    catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
   });
 
   app.get('/api/robrun/channel-check', ...guards, (req: Request, res: Response) => {

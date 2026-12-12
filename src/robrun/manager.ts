@@ -34,6 +34,10 @@ import {
   renderTemplate,
   type RobrunPanelView,
 } from './panel.js';
+import type { RobrunFeatureConfig } from './features.js';
+import { getRobrunFeatures } from './featuresDatabase.js';
+import { lockRobrunSessionChannels, setupRobrunSessionChannels, syncParticipantChannelAccess } from './channels.js';
+import { releaseAutoJoinRoles } from './autoJoin.js';
 import {
   ROBRUN_DURATION_MS,
   type RobrunSession,
@@ -139,6 +143,7 @@ let lastPanelSignature: string | null = null;
 /** Content-only signature: skips redundant edits when nothing visible changed. */
 function panelContentSignature(
   settings: RobrunSettings,
+  features: RobrunFeatureConfig,
   session: RobrunSession | null,
   joinedCount: number,
   now = Date.now(),
@@ -174,6 +179,7 @@ function panelContentSignature(
     i: [settings.has_image, settings.image_url],
     tx: settings.texts,
     em: settings.emojis,
+    fe: features,
   });
 }
 
@@ -188,6 +194,7 @@ async function publishPanelInner(
   } = {},
 ): Promise<{ ok: boolean; error?: string; messageId?: string; channelId?: string; created?: boolean }> {
   const settings = await getRobrunSettings();
+  const features = await getRobrunFeatures();
   const targetChannelId = opts.targetChannelId || session?.panel_channel_id || settings.channel_id;
   const validation = validateRobrunChannel(client, targetChannelId ?? null);
   if (!validation.ok || !validation.channelId) return { ok: false, error: validation.error };
@@ -208,6 +215,7 @@ async function publishPanelInner(
     session: freshSession,
     joinedCount,
     image,
+    features,
   });
   const payload = buildRobrunPayload(view);
 
@@ -245,7 +253,7 @@ async function publishPanelInner(
 
   if (freshSession) await updateRobrunSessionPanel(freshSession.id, validation.channelId, messageId);
   await saveRobrunSettings({ panel_message_id: messageId, channel_id: validation.channelId });
-  lastPanelSignature = panelContentSignature(settings, freshSession, joinedCount);
+  lastPanelSignature = panelContentSignature(settings, features, freshSession, joinedCount);
 
   // Channel move: remove only the previously-known Robrun panel message.
   if (
@@ -375,8 +383,14 @@ async function startRobrunServerInner(
     return { ok: false, error: `تم إنشاء الجلسة لكن فشل نشر اللوحة: ${res.error}` };
   }
 
+  await setupRobrunSessionChannels(client, session);
   scheduleExpiryCheck(client, session);
   return { ok: true, data: { session: (await getRobrunSession(session.id)) ?? session, messageId: res.messageId } };
+}
+
+async function finalizeRobrunSession(client: Client, session: RobrunSession): Promise<void> {
+  await lockRobrunSessionChannels(client, session).catch(() => undefined);
+  await releaseAutoJoinRoles(client, session.id).catch(() => undefined);
 }
 
 export async function endRobrunServer(
@@ -403,6 +417,7 @@ async function endRobrunServerInner(
   if (!refresh.ok) {
     console.warn('[Robrun] ⚠️ end succeeded but panel refresh failed:', refresh.error);
   }
+  await finalizeRobrunSession(client, ended);
   scheduleExpiryCheck(client, ended);
   return { ok: true, data: { session: ended } };
 }
@@ -422,8 +437,9 @@ async function restartRobrunServerInner(
   const active = await getActiveRobrunSession();
   if (active) {
     await endRobrunSession(active.id, 'ended', 'restarted');
-    const ended = await getRobrunSession(active.id);
-    if (ended) await publishRobrunPanel(client, ended).catch(() => undefined);
+    const ended = (await getRobrunSession(active.id)) ?? active;
+    await publishRobrunPanel(client, ended).catch(() => undefined);
+    await finalizeRobrunSession(client, ended);
   }
 
   const settings = await getRobrunSettings();
@@ -442,6 +458,7 @@ async function restartRobrunServerInner(
     await endRobrunSession(session.id, 'ended', 'publish_failed');
     return { ok: false, error: `تم إنشاء الجلسة لكن فشل نشر اللوحة: ${res.error}` };
   }
+  await setupRobrunSessionChannels(client, session);
   scheduleExpiryCheck(client, session);
   return { ok: true, data: { session: (await getRobrunSession(session.id)) ?? session, messageId: res.messageId } };
 }
@@ -505,6 +522,7 @@ export async function joinRobrunSession(
     avatarUrl?: string | null;
     messageId?: string | null;
     isBot?: boolean;
+    expectedSessionId?: number | null;
   },
 ): Promise<JoinResult> {
   if (input.isBot) {
@@ -545,6 +563,17 @@ export async function joinRobrunSession(
     };
   }
 
+  // Reject confirmations/buttons that belong to an older session.
+  if (input.expectedSessionId != null && active.id !== input.expectedSessionId) {
+    const joinedCount = await countRobrunParticipants(active.id);
+    return {
+      outcome: 'stale',
+      joinedCount,
+      sessionId: active.id,
+      message: renderJoinMessage(client, settings, active, joinedCount, 'active', 'join_unavailable'),
+    };
+  }
+
   // Reject buttons that belong to an older panel/session.
   if (active.panel_message_id && input.messageId && input.messageId !== active.panel_message_id) {
     const joinedCount = await countRobrunParticipants(active.id);
@@ -569,6 +598,7 @@ export async function joinRobrunSession(
 
   const joinedCount = await countRobrunParticipants(active.id);
   if (result === 'added') {
+    await syncParticipantChannelAccess(client, active.id, input.userId, true);
     await publishRobrunPanel(client, active).catch((e) => console.error('[Robrun] panel refresh after join:', e));
     return {
       outcome: 'added',
@@ -627,6 +657,7 @@ export async function addParticipantFromDashboard(
 
   const joinedCount = await countRobrunParticipants(active.id);
   if (result === 'added') {
+    await syncParticipantChannelAccess(client, active.id, userId, true);
     await publishRobrunPanel(client, active).catch(() => undefined);
     return { ok: true, data: { joinedCount } };
   }
@@ -643,6 +674,7 @@ export async function removeParticipantFromDashboard(
   const removed = await removeRobrunParticipant(latest.id, userId);
   if (!removed) return { ok: false, error: 'العضو غير موجود في الجلسة.' };
   const joinedCount = await countRobrunParticipants(latest.id);
+  await syncParticipantChannelAccess(client, latest.id, userId, false);
   if (latest.status === 'active') {
     await publishRobrunPanel(client, latest).catch(() => undefined);
   }
@@ -805,9 +837,16 @@ export async function runRobrunMaintenance(client: Client, forceRefresh = false)
     scheduleExpiryCheck(client, latest ?? null);
 
     const settings = await getRobrunSettings();
+    const features = await getRobrunFeatures();
     const joinedCount = latest
       ? (latest.participant_count ?? (await countRobrunParticipants(latest.id)))
       : 0;
+
+    // Expired/ended sessions keep their history but lose write access
+    // and every role that this system granted them.
+    if (latest && getEffectiveStatus(latest) !== 'active') {
+      await finalizeRobrunSession(client, latest);
+    }
 
     // The single panel message is tracked by the session first, then settings
     // (which survives restarts and sessions being created/ended).
@@ -827,7 +866,7 @@ export async function runRobrunMaintenance(client: Client, forceRefresh = false)
       panelMissing = true;
     }
 
-    const signature = panelContentSignature(settings, latest ?? null, joinedCount);
+    const signature = panelContentSignature(settings, features, latest ?? null, joinedCount);
     const shouldRefresh =
       forceRefresh || expiredCount > 0 || panelMissing || signature !== lastPanelSignature;
 

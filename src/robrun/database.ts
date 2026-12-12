@@ -432,7 +432,7 @@ export async function addRobrunParticipant(input: {
   displayName?: string | null;
   avatarUrl?: string | null;
   addedBy?: string | null;
-  source?: 'join' | 'dashboard';
+  source?: 'join' | 'dashboard' | 'auto_join';
   maxParticipants?: number;
 }): Promise<'added' | 'duplicate' | 'full'> {
   const max = Math.max(0, Math.trunc(input.maxParticipants ?? 0));
