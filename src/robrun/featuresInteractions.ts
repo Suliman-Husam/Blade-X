@@ -314,9 +314,11 @@ async function handleHelpModal(interaction: ModalSubmitInteraction, client: Clie
   const participantIds = features.help.mentionPlayers && session
     ? (await listRobrunParticipants(session.id)).slice(0, 80).map((p) => p.user_id)
     : [];
-  const mentionParts: string[] = [`<@${interaction.user.id}>`];
-  if (features.help.mentionRoleId) mentionParts.push(`<@&${features.help.mentionRoleId}>`);
-  mentionParts.push(...participantIds.map((id) => `<@${id}>`));
+  // A configured role replaces individual mentions completely.
+  const mentionParts: string[] = features.help.mentionRoleId
+    ? [`<@&${features.help.mentionRoleId}>`]
+    : [`<@${interaction.user.id}>`, ...participantIds.map((id) => `<@${id}>`)];
+  const uniqueMentionParts = [...new Set(mentionParts)];
 
   const container = new ContainerBuilder().setAccentColor(hexToInt(features.help.accentColor));
   const title = [features.help.titleEmoji, features.help.title].filter(Boolean).join(' ');
@@ -352,15 +354,13 @@ async function handleHelpModal(interaction: ModalSubmitInteraction, client: Clie
   }
 
   const components: any[] = [
-    new TextDisplayBuilder().setContent(mentionParts.join(' ').slice(0, 3900)),
+    new TextDisplayBuilder().setContent(uniqueMentionParts.join(' ').slice(0, 3900)),
     container,
   ];
-  const allowedMentions = {
-    parse: [] as string[],
-    roles: features.help.mentionRoleId ? [...new Set([features.help.mentionRoleId])] : [],
+  const allowedMentions = features.help.mentionRoleId
+    ? { parse: [] as string[], roles: [features.help.mentionRoleId], users: [] as string[] }
     // Discord rejects duplicate ids ("SET_TYPE_ALREADY_CONTAINS_VALUE").
-    users: [...new Set([interaction.user.id, ...participantIds])],
-  };
+    : { parse: [] as string[], roles: [] as string[], users: [...new Set([interaction.user.id, ...participantIds])] };
 
   try {
     const sent = await (channel as any).send({
