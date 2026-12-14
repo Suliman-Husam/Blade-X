@@ -35,9 +35,17 @@ import {
   type RobrunPanelView,
 } from './panel.js';
 import type { RobrunFeatureConfig } from './features.js';
-import { getRobrunFeatures } from './featuresDatabase.js';
-import { lockRobrunSessionChannels, setupRobrunSessionChannels, syncParticipantChannelAccess } from './channels.js';
+import {
+  clearSessionSettlement,
+  ensureSessionSettlement,
+  expirePendingVoiceInvites,
+  getAnnouncement,
+  getRobrunFeatures,
+  getSessionSettlement,
+} from './featuresDatabase.js';
+import { lockRobrunSessionChannels, syncParticipantChannelAccess } from './channels.js';
 import { releaseAutoJoinRoles } from './autoJoin.js';
+import { checkScheduledWipe, runRobrunWipe } from './wipe.js';
 import {
   ROBRUN_DURATION_MS,
   type RobrunSession,
@@ -208,6 +216,10 @@ async function publishPanelInner(
   ]);
 
   const freshSession = session ? ((await getRobrunSession(session.id)) ?? session) : null;
+  const settlement = freshSession ? await getSessionSettlement(freshSession.id) : null;
+  const announcement = features.announcements.activeId
+    ? await getAnnouncement(features.announcements.activeId)
+    : null;
 
   const view: RobrunPanelView = buildRobrunPanelPayload({
     client,
@@ -216,6 +228,17 @@ async function publishPanelInner(
     joinedCount,
     image,
     features,
+    settlement: settlement && !settlement.cleared_at
+      ? { level: settlement.level, areas: settlement.areas }
+      : null,
+    announcement: announcement
+      ? {
+          title: announcement.title,
+          content: announcement.content,
+          imageUrl: announcement.image_url,
+          emoji: announcement.emoji,
+        }
+      : null,
   });
   const payload = buildRobrunPayload(view);
 
@@ -350,13 +373,15 @@ function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
 export async function startRobrunServer(
   client: Client,
   actor: string | null,
+  durationMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
-  return withLifecycleLock(() => startRobrunServerInner(client, actor));
+  return withLifecycleLock(() => startRobrunServerInner(client, actor, durationMs));
 }
 
 async function startRobrunServerInner(
   client: Client,
   actor: string | null,
+  durationMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
   await expireDueRobrunSessions();
   const existing = await getActiveRobrunSession();
@@ -372,6 +397,7 @@ async function startRobrunServerInner(
   const session = await createRobrunSession({
     guildId: config.guildId,
     serverCode: settings.server_code,
+    durationMs,
     createdBy: actor,
     panelChannelId: channelId,
   });
@@ -383,14 +409,18 @@ async function startRobrunServerInner(
     return { ok: false, error: `تم إنشاء الجلسة لكن فشل نشر اللوحة: ${res.error}` };
   }
 
-  await setupRobrunSessionChannels(client, session);
+  await ensureSessionSettlement(session.id);
   scheduleExpiryCheck(client, session);
+  void runRobrunWipe(client, 'session_start', session.id).catch(() => undefined);
   return { ok: true, data: { session: (await getRobrunSession(session.id)) ?? session, messageId: res.messageId } };
 }
 
 async function finalizeRobrunSession(client: Client, session: RobrunSession): Promise<void> {
   await lockRobrunSessionChannels(client, session).catch(() => undefined);
   await releaseAutoJoinRoles(client, session.id).catch(() => undefined);
+  await expirePendingVoiceInvites(session.id).catch(() => undefined);
+  await clearSessionSettlement(session.id).catch(() => undefined);
+  void runRobrunWipe(client, 'session_end', session.id).catch(() => undefined);
 }
 
 export async function endRobrunServer(
@@ -425,13 +455,15 @@ async function endRobrunServerInner(
 export async function restartRobrunServer(
   client: Client,
   actor: string | null,
+  durationMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
-  return withLifecycleLock(() => restartRobrunServerInner(client, actor));
+  return withLifecycleLock(() => restartRobrunServerInner(client, actor, durationMs));
 }
 
 async function restartRobrunServerInner(
   client: Client,
   actor: string | null,
+  durationMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
   await expireDueRobrunSessions();
   const active = await getActiveRobrunSession();
@@ -449,6 +481,7 @@ async function restartRobrunServerInner(
   const session = await createRobrunSession({
     guildId: config.guildId,
     serverCode: settings.server_code,
+    durationMs,
     createdBy: actor,
     panelChannelId: settings.channel_id,
   });
@@ -458,7 +491,7 @@ async function restartRobrunServerInner(
     await endRobrunSession(session.id, 'ended', 'publish_failed');
     return { ok: false, error: `تم إنشاء الجلسة لكن فشل نشر اللوحة: ${res.error}` };
   }
-  await setupRobrunSessionChannels(client, session);
+  await ensureSessionSettlement(session.id);
   scheduleExpiryCheck(client, session);
   return { ok: true, data: { session: (await getRobrunSession(session.id)) ?? session, messageId: res.messageId } };
 }
@@ -570,7 +603,7 @@ export async function joinRobrunSession(
       outcome: 'stale',
       joinedCount,
       sessionId: active.id,
-      message: renderJoinMessage(client, settings, active, joinedCount, 'active', 'join_unavailable'),
+      message: renderJoinMessage(client, settings, active, joinedCount, 'active', 'join_stale'),
     };
   }
 
@@ -581,7 +614,7 @@ export async function joinRobrunSession(
       outcome: 'stale',
       joinedCount,
       sessionId: active.id,
-      message: renderJoinMessage(client, settings, active, joinedCount, 'active', 'join_unavailable'),
+      message: renderJoinMessage(client, settings, active, joinedCount, 'active', 'join_stale'),
     };
   }
 
@@ -874,6 +907,9 @@ export async function runRobrunMaintenance(client: Client, forceRefresh = false)
       const res = await publishRobrunPanel(client, latest ?? null);
       if (!res.ok) console.warn('[Robrun] ⚠️ maintenance panel refresh:', res.error);
     }
+
+    // Scheduled wipe is driven by the persisted nextWipeAt, not by uptime.
+    void checkScheduledWipe(client).catch(() => undefined);
   } catch (e) {
     console.error('[Robrun] ❌ maintenance failed:', e);
   } finally {

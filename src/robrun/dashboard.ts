@@ -38,16 +38,30 @@ import { DEFAULT_ROBRUN_FEATURES } from './features.js';
 import {
   createAnnouncement,
   deleteAnnouncement,
+  ensureSessionSettlement,
   getAnnouncement,
+  getInfoImage,
   getLatestSessionChannels,
   getRobrunFeatures,
+  getSessionSettlement,
   listAnnouncements,
+  listInfoImagePages,
   listClanRequests,
   listHelpRequests,
+  listVoiceInvites,
   markAnnouncementSent,
   saveRobrunFeatures,
+  saveSessionSettlement,
+  setInfoImage,
+  updateAnnouncement,
 } from './featuresDatabase.js';
-import { sendRobrunAnnouncement } from './announcements.js';
+import {
+  getWipeConfig,
+  listWipeLogs,
+  previewWipe,
+  runRobrunWipe,
+  saveWipeConfig,
+} from './wipe.js';
 import {
   BUTTON_STYLES,
   DEFAULT_EMOJIS,
@@ -99,6 +113,39 @@ function detectImage(buffer: Buffer): { mime: string; ext: string } | null {
 function csvEscape(value: string): string {
   const s = value ?? '';
   return `"${s.replace(/"/g, '""')}"`;
+}
+
+function parseServerDuration(body: Record<string, unknown>): { ms?: number; error?: string } {
+  const hasDays = body.durationDays !== undefined;
+  const hasHours = body.durationHours !== undefined;
+  const hasMs = body.durationMs !== undefined;
+  if (!hasDays && !hasHours && !hasMs) return {};
+  const days = Number(body.durationDays ?? 0);
+  const hours = Number(body.durationHours ?? 0);
+  const ms = hasMs ? Number(body.durationMs) : (days * 24 + hours) * 3_600_000;
+  if (!Number.isFinite(ms) || ms < 3_600_000 || ms > 365 * 86_400_000) {
+    return { error: 'المدة يجب أن تكون بين ساعة و365 يومًا.' };
+  }
+  return { ms: Math.trunc(ms) };
+}
+
+function parseSettlementAreas(value: unknown): Array<{ id: string; name: string; number: number }> | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const out: Array<{ id: string; name: string; number: number }> = [];
+  for (const item of value.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 64) : `area_${out.length + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name: (typeof raw.name === 'string' ? raw.name.trim() : '').slice(0, 120) || `Area ${out.length + 1}`,
+      number: Number.isFinite(Number(raw.number)) ? Math.trunc(Number(raw.number)) : out.length + 1,
+    });
+  }
+  return out;
 }
 
 export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler): void {
@@ -189,6 +236,7 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
         features: await getRobrunFeatures(),
         defaults: DEFAULT_ROBRUN_FEATURES,
         sessionChannels: (await getLatestSessionChannels()) ?? null,
+        infoImagePages: await listInfoImagePages(),
       });
     } catch (e: any) {
       res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
@@ -208,7 +256,103 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
   });
 
   // ----------------------------------------------------------
-  // Announcements (independent from the main panel)
+  // Per-session Settlement
+  // ----------------------------------------------------------
+  app.get('/api/robrun/settlement', ...guards, async (req: Request, res: Response) => {
+    try {
+      const requested = Number(req.query.sessionId);
+      const session = Number.isFinite(requested) && requested > 0
+        ? await getRobrunSessionDetails(requested).then((d) => d?.session)
+        : await getActiveRobrunSession();
+      const settlement = session ? await getSessionSettlement(session.id) : undefined;
+      res.json({ ok: true, sessionId: session?.id ?? null, settlement: settlement ?? null });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.put('/api/robrun/settlement', ...guards, async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const areas = parseSettlementAreas(body.areas);
+    if (areas === null) { res.status(400).json({ ok: false, error: 'areas must be an array' }); return; }
+    try {
+      const requested = Number(body.sessionId);
+      const session = Number.isFinite(requested) && requested > 0
+        ? await getRobrunSessionDetails(requested).then((d) => d?.session)
+        : await getActiveRobrunSession();
+      if (!session) { res.status(400).json({ ok: false, error: 'لا توجد جلسة نشطة لتعديل Settlement.' }); return; }
+      if (session.status !== 'active') { res.status(400).json({ ok: false, error: 'لا يمكن تعديل Settlement لجلسة منتهية.' }); return; }
+      await ensureSessionSettlement(session.id);
+      const settlement = await saveSessionSettlement(
+        session.id,
+        typeof body.level === 'string' ? body.level.trim().slice(0, 50) : '',
+        areas,
+      );
+      const panelResult = await refreshRobrunPanel(getClient());
+      res.json({ ok: true, settlement, panelUpdated: panelResult.ok, panelError: panelResult.error });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.get('/api/robrun/voice-invites', ...guards, async (_req: Request, res: Response) => {
+    try { res.json({ ok: true, invites: await listVoiceInvites(100) }); }
+    catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
+  });
+
+  // ----------------------------------------------------------
+  // Wipe Manager
+  // ----------------------------------------------------------
+  app.get('/api/robrun/wipe', ...guards, async (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, config: await getWipeConfig(), logs: await listWipeLogs(100) });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.put('/api/robrun/wipe', ...guards, async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const config = await saveWipeConfig(body.config ?? body);
+      res.json({ ok: true, config });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.get('/api/robrun/wipe/preview', ...guards, async (_req: Request, res: Response) => {
+    try {
+      const client = getClient();
+      if (!client) { res.status(400).json({ ok: false, error: 'البوت غير جاهز.' }); return; }
+      res.json({ ok: true, channels: await previewWipe(client) });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.post('/api/robrun/wipe/run', ...guards, async (req: Request, res: Response) => {
+    if ((req.body ?? {}).confirm !== true) {
+      res.status(400).json({ ok: false, error: 'أرسل { "confirm": true } لتأكيد تنفيذ Wipe.' });
+      return;
+    }
+    const client = getClient();
+    if (!client) { res.status(400).json({ ok: false, error: 'البوت غير جاهز.' }); return; }
+    try {
+      const result = await runRobrunWipe(client, 'manual');
+      res.json({ ok: result.ok, result, logs: await listWipeLogs(50) });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.get('/api/robrun/wipe/logs', ...guards, async (_req: Request, res: Response) => {
+    try { res.json({ ok: true, logs: await listWipeLogs(200) }); }
+    catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
+  });
+
+  // ----------------------------------------------------------
+  // Announcements (rendered inside the main panel)
   // ----------------------------------------------------------
   app.get('/api/robrun/announcements', ...guards, async (_req: Request, res: Response) => {
     try {
@@ -238,23 +382,66 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
         mention: mention || null,
         createdBy: sessionUser(req)?.username ?? null,
       });
-      res.json({ ok: true, announcement });
+      let panelUpdated = false;
+      let panelError: string | undefined;
+      if (body.activate === true) {
+        await saveRobrunFeatures({ announcements: { activeId: announcement.id } });
+        await markAnnouncementSent(announcement.id, 'panel');
+        const panel = await refreshRobrunPanel(getClient());
+        panelUpdated = panel.ok;
+        panelError = panel.error;
+      }
+      res.json({ ok: true, announcement: await getAnnouncement(announcement.id), panelUpdated, panelError });
     } catch (e: any) {
       res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
     }
   });
 
+  app.put('/api/robrun/announcements/:id', ...guards, async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (!title && !content) { res.status(400).json({ ok: false, error: 'العنوان أو المحتوى مطلوب.' }); return; }
+    if (title.length > 256 || content.length > 3900) { res.status(400).json({ ok: false, error: 'النص أطول من الحد المسموح.' }); return; }
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    if (imageUrl && !isHttpUrl(imageUrl)) { res.status(400).json({ ok: false, error: 'imageUrl يجب أن يكون رابط http(s) صالحًا.' }); return; }
+    try {
+      const id = Number(req.params.id);
+      const announcement = await updateAnnouncement(id, {
+        title,
+        content,
+        imageUrl: imageUrl || null,
+        emoji: typeof body.emoji === 'string' ? body.emoji.trim().slice(0, 100) : null,
+      });
+      if (!announcement) { res.status(404).json({ ok: false, error: 'not found' }); return; }
+      const features = await getRobrunFeatures();
+      let panelUpdated = false;
+      let panelError: string | undefined;
+      if (features.announcements.activeId === id) {
+        const panel = await refreshRobrunPanel(getClient());
+        panelUpdated = panel.ok;
+        panelError = panel.error;
+      }
+      res.json({ ok: true, announcement, panelUpdated, panelError });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  // Kept as the "show in panel" action for compatibility with the existing UI.
   app.post('/api/robrun/announcements/:id/send', ...guards, async (req: Request, res: Response) => {
     try {
       const announcement = await getAnnouncement(Number(req.params.id));
       if (!announcement) { res.status(404).json({ ok: false, error: 'not found' }); return; }
-      if (announcement.sent_at) { res.status(400).json({ ok: false, error: 'تم إرسال هذا الإعلان مسبقًا.' }); return; }
-      const client = getClient();
-      if (!client) { res.status(400).json({ ok: false, error: 'البوت غير جاهز.' }); return; }
-      const sent = await sendRobrunAnnouncement(client, announcement);
-      if (!sent.ok || !sent.messageId) { res.status(400).json({ ok: false, error: sent.error ?? 'failed' }); return; }
-      await markAnnouncementSent(announcement.id, sent.messageId);
-      res.json({ ok: true, messageId: sent.messageId, announcement: await getAnnouncement(announcement.id) });
+      await saveRobrunFeatures({ announcements: { activeId: announcement.id } });
+      await markAnnouncementSent(announcement.id, 'panel');
+      const panelResult = await refreshRobrunPanel(getClient());
+      res.json({
+        ok: true,
+        panelUpdated: panelResult.ok,
+        panelError: panelResult.error,
+        announcement: await getAnnouncement(announcement.id),
+      });
     } catch (e: any) {
       res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
     }
@@ -262,7 +449,13 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
 
   app.delete('/api/robrun/announcements/:id', ...guards, async (req: Request, res: Response) => {
     try {
-      await deleteAnnouncement(Number(req.params.id));
+      const id = Number(req.params.id);
+      const features = await getRobrunFeatures();
+      await deleteAnnouncement(id);
+      if (features.announcements.activeId === id) {
+        await saveRobrunFeatures({ announcements: { activeId: null } });
+        await refreshRobrunPanel(getClient()).catch(() => undefined);
+      }
       res.json({ ok: true });
     } catch (e: any) {
       res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
@@ -439,8 +632,10 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
   // ----------------------------------------------------------
   app.post('/api/robrun/server/start', ...guards, async (req: Request, res: Response) => {
     const user = sessionUser(req);
+    const duration = parseServerDuration((req.body ?? {}) as Record<string, unknown>);
+    if (duration.error) { res.status(400).json({ ok: false, error: duration.error }); return; }
     try {
-      const result = await startRobrunServer(getClient(), user?.username ?? null);
+      const result = await startRobrunServer(getClient(), user?.username ?? null, duration.ms);
       if (!result.ok) { res.status(400).json({ ok: false, error: result.error }); return; }
       res.json({ ok: true, state: await getRobrunState(), session: result.data?.session });
     } catch (e: any) {
@@ -463,8 +658,10 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
 
   app.post('/api/robrun/server/restart', ...guards, async (req: Request, res: Response) => {
     const user = sessionUser(req);
+    const duration = parseServerDuration((req.body ?? {}) as Record<string, unknown>);
+    if (duration.error) { res.status(400).json({ ok: false, error: duration.error }); return; }
     try {
-      const result = await restartRobrunServer(getClient(), user?.username ?? null);
+      const result = await restartRobrunServer(getClient(), user?.username ?? null, duration.ms);
       if (!result.ok) { res.status(400).json({ ok: false, error: result.error }); return; }
       res.json({ ok: true, state: await getRobrunState(), session: result.data?.session });
     } catch (e: any) {
@@ -661,6 +858,52 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
       await setRobrunImage(null, null);
       await refreshRobrunPanel(getClient()).catch(() => undefined);
       res.json({ ok: true, state: await getRobrunState() });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  // Info gallery page images (uploaded BLOB, same limits as the panel image).
+  const validPageId = (value: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(value);
+
+  app.post('/api/robrun/info-image/:pageId', ...guards, rawImage, async (req: Request, res: Response) => {
+    const pageId = String(req.params.pageId);
+    if (!validPageId(pageId)) { res.status(400).json({ ok: false, error: 'pageId غير صالح.' }); return; }
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length === 0 || body.length > 4 * 1024 * 1024) {
+      res.status(400).json({ ok: false, error: 'أرسل صورة صالحة أقل من 4MB.' });
+      return;
+    }
+    const detected = detectImage(body);
+    if (!detected) { res.status(400).json({ ok: false, error: 'نوع الصورة غير مدعوم.' }); return; }
+    try {
+      await setInfoImage(pageId, body, detected.mime);
+      res.json({ ok: true, pageId, mime: detected.mime, size: body.length });
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.get('/api/robrun/info-image/:pageId', ...guards, async (req: Request, res: Response) => {
+    const pageId = String(req.params.pageId);
+    if (!validPageId(pageId)) { res.status(400).json({ ok: false, error: 'pageId غير صالح.' }); return; }
+    try {
+      const image = await getInfoImage(pageId);
+      if (!image.data || image.data.length === 0) { res.status(404).json({ error: 'no image' }); return; }
+      res.setHeader('Content-Type', image.mime || 'image/png');
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.send(image.data);
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+    }
+  });
+
+  app.delete('/api/robrun/info-image/:pageId', ...guards, async (req: Request, res: Response) => {
+    const pageId = String(req.params.pageId);
+    if (!validPageId(pageId)) { res.status(400).json({ ok: false, error: 'pageId غير صالح.' }); return; }
+    try {
+      await setInfoImage(pageId, null, null);
+      res.json({ ok: true });
     } catch (e: any) {
       res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
     }

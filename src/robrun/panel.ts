@@ -10,8 +10,10 @@ import {
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   MessageFlags,
+  SectionBuilder,
   SeparatorBuilder,
   TextDisplayBuilder,
+  ThumbnailBuilder,
   type Client,
 } from 'discord.js';
 import { config } from '../config.js';
@@ -44,12 +46,48 @@ export const ROBRUN_BUTTON_IDS = {
 type RobrunEffectiveStatus = 'active' | 'expired' | 'ended' | 'unavailable';
 
 /** Settlement block rendered directly below Remaining. */
-export function buildSettlementText(features: RobrunFeatureConfig): string {
+export function buildSettlementText(
+  features: RobrunFeatureConfig,
+  data?: { level: string; areas: Array<{ name: string; number: number }> } | null,
+  emojiOverride?: string,
+): string {
   const s = features.settlement;
   if (!s.enabled) return '';
-  const lines = [`**🏘️ ${s.title || 'Settlement'}**`];
-  if (s.level) lines.push(`**Level:** ${s.level}`);
-  for (const area of s.areas) lines.push(`> **#${area.number}** · ${area.name}`);
+  const rawEmoji = emojiOverride ?? s.emoji;
+  const emoji = rawEmoji ? `${rawEmoji} ` : '';
+  const lines = [`**${emoji}${s.title || 'Settlement'}**`];
+  if (data?.level) lines.push(`**Level:** ${data.level}`);
+  for (const area of data?.areas ?? []) lines.push(`> **#${area.number}** · ${area.name}`);
+  return lines.join('\n');
+}
+
+export interface RobrunPanelAnnouncement {
+  title: string;
+  content: string;
+  imageUrl?: string | null;
+  emoji?: string | null;
+}
+
+/** Conflict announcement block rendered inside the main panel. */
+export function buildConflictText(features: RobrunFeatureConfig, emojiOverride?: string): string {
+  const c = features.conflict;
+  if (!c.enabled) return '';
+  const rawEmoji = emojiOverride ?? c.emoji;
+  const lines: string[] = [`## ${rawEmoji ? `${rawEmoji} ` : ''}${c.title || 'Conflict'}`];
+  const location = c.locations.find((l) => l.id === c.selectedLocationId)?.name;
+  if (location) lines.push(`**${c.locationLabel}:** ${location}`);
+  if (c.time > 0) {
+    const unix = Math.floor(c.time / 1000);
+    lines.push(`**${c.timeLabel}:** <t:${unix}:${c.timeFormat || 'F'}> · <t:${unix}:R>`);
+  }
+  if (c.income > 0) {
+    lines.push(`**${c.incomeLabel}:** ${c.income.toLocaleString('en-US')}${c.currency ? ` ${c.currency}` : ''}`);
+  }
+  if (c.leaderMessage) {
+    lines.push(`**${c.leaderLabel}:**`);
+    lines.push(...c.leaderMessage.split('\n').map((line) => `> ${line}`));
+  }
+  if (c.footerText) lines.push(`-# ${c.footerText}`);
   return lines.join('\n');
 }
 
@@ -200,6 +238,8 @@ export function buildRobrunPanelPayload(input: {
   joinedCount: number;
   image: { data: Buffer | null; mime: string | null };
   features?: RobrunFeatureConfig;
+  settlement?: { level: string; areas: Array<{ name: string; number: number }> } | null;
+  announcement?: RobrunPanelAnnouncement | null;
   now?: number;
 }): RobrunPanelView {
   const { client, settings, session, joinedCount, image } = input;
@@ -273,7 +313,11 @@ export function buildRobrunPanelPayload(input: {
   const membersLine = renderTemplate(settings.texts.members, vars);
   const ageLine = renderTemplate(settings.texts.age, vars);
   const remainingLine = renderTemplate(settings.texts.remaining, vars);
-  const settlementText = buildSettlementText(features);
+  const settlementText = buildSettlementText(
+    features,
+    input.settlement ?? null,
+    resolveEmoji(client, features.settlement.emoji) || features.settlement.emoji,
+  );
   const statusLine = renderTemplate(settings.texts.status, vars);
   for (const line of [membersLine, ageLine, remainingLine, settlementText, statusLine]) {
     if (line) lines.push(line);
@@ -282,6 +326,59 @@ export function buildRobrunPanelPayload(input: {
   const details = lines.filter(Boolean).join('\n\n').slice(0, 3900);
   if (details) {
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(details));
+  }
+
+  // Announcements and Conflict live inside this same panel message.
+  const announcement = input.announcement;
+  if (announcement && (announcement.title || announcement.content)) {
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+    const annEmoji = announcement.emoji
+      ? (resolveEmoji(client, announcement.emoji) || announcement.emoji)
+      : '';
+    const heading = [annEmoji, announcement.title].filter(Boolean).join(' ');
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      [heading ? `## ${heading}` : '', announcement.content].filter(Boolean).join('\n').slice(0, 3900),
+    ));
+    if (announcement.imageUrl && /^https?:\/\//i.test(announcement.imageUrl)) {
+      try {
+        container.addMediaGalleryComponents(
+          new MediaGalleryBuilder().addItems(
+            new MediaGalleryItemBuilder().setURL(announcement.imageUrl).setDescription('announcement'),
+          ),
+        );
+      } catch { /* invalid image */ }
+    }
+  }
+
+  const conflictText = buildConflictText(
+    features,
+    resolveEmoji(client, features.conflict.emoji) || features.conflict.emoji,
+  );
+  if (conflictText) {
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+    const logo = features.conflict.logoUrl;
+    if (logo && /^https?:\/\//i.test(logo)) {
+      try {
+        container.addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent(conflictText.slice(0, 3900)))
+            .setThumbnailAccessory(new ThumbnailBuilder().setURL(logo).setDescription('conflict logo')),
+        );
+      } catch {
+        container.addTextDisplayComponents(new TextDisplayBuilder().setContent(conflictText.slice(0, 3900)));
+      }
+    } else {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(conflictText.slice(0, 3900)));
+    }
+    if (features.conflict.imageUrl && /^https?:\/\//i.test(features.conflict.imageUrl)) {
+      try {
+        container.addMediaGalleryComponents(
+          new MediaGalleryBuilder().addItems(
+            new MediaGalleryItemBuilder().setURL(features.conflict.imageUrl).setDescription('conflict'),
+          ),
+        );
+      } catch { /* invalid image */ }
+    }
   }
 
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));

@@ -21,7 +21,7 @@ import {
 } from './database.js';
 import { getRobrunFeatures } from './featuresDatabase.js';
 import { handleRobrunFeatureInteraction } from './featuresInteractions.js';
-import { handleRobrunVoiceState } from './autoJoin.js';
+import { handleRobrunVoiceState, handleVoiceInviteButton } from './autoJoin.js';
 import { formatAgeAndRemaining, getEffectiveStatus } from './panel.js';
 import { joinRobrunSession, startRobrunScheduler } from './manager.js';
 
@@ -101,6 +101,7 @@ async function performJoin(
   interaction: ButtonInteraction,
   client: Client,
   expectedSessionId?: number,
+  panelMessageId?: string | null,
 ): Promise<void> {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await joinRobrunSession(client, {
@@ -110,7 +111,8 @@ async function performJoin(
       ? String((interaction.member as any).displayName ?? interaction.user.username)
       : interaction.user.username,
     avatarUrl: interaction.user.displayAvatarURL({ size: 128, extension: 'png' }),
-    messageId: interaction.message?.id ?? null,
+    // The ephemeral confirmation message is not the panel message.
+    messageId: panelMessageId ?? null,
     isBot: interaction.user.bot,
     expectedSessionId: expectedSessionId ?? null,
   });
@@ -144,7 +146,7 @@ async function handleJoin(interaction: ButtonInteraction, client: Client): Promi
   }
   if (id.startsWith('robrun:join:confirm:')) {
     const expected = Number(id.split(':')[3]);
-    await performJoin(interaction, client, Number.isFinite(expected) ? expected : undefined);
+    await performJoin(interaction, client, Number.isFinite(expected) ? expected : undefined, null);
     return;
   }
 
@@ -153,7 +155,7 @@ async function handleJoin(interaction: ButtonInteraction, client: Client): Promi
     await showJoinConfirmation(interaction, client);
     return;
   }
-  await performJoin(interaction, client);
+  await performJoin(interaction, client, undefined, interaction.message?.id ?? null);
 }
 
 export function registerRobrun(client: Client): void {
@@ -162,6 +164,13 @@ export function registerRobrun(client: Client): void {
     if (!customId?.startsWith('robrun:')) return;
 
     try {
+      if (interaction.isButton() && customId.startsWith('robrun:voice:')) {
+        const [, , action, id] = customId.split(':');
+        if (action === 'yes' || action === 'no') {
+          await handleVoiceInviteButton(interaction, client, action, Number(id));
+          return;
+        }
+      }
       if (await handleRobrunFeatureInteraction(interaction, client)) return;
       if (interaction.isButton() && customId.startsWith(JOIN_CUSTOM_ID)) {
         await handleJoin(interaction, client);

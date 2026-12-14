@@ -1,20 +1,43 @@
 // ============================================================
-// Blade X — Robrun Manager · Auto Join (voice)
+// Blade X — Robrun Manager · Auto Join (voice verification)
 // ============================================================
-// Only roles granted by this system are ever removed. A role the
-// member already had before registering is never touched.
+// Entering a monitored voice channel only sends a DM confirmation.
+// A player is registered (and a role granted) only after pressing Yes.
+// Only roles granted by this system are ever removed.
 // ============================================================
-import type { Client, GuildMember, VoiceState } from 'discord.js';
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
+  MessageFlags,
+  TextDisplayBuilder,
+  type Client,
+  type GuildMember,
+  type ButtonInteraction,
+  type VoiceState,
+} from 'discord.js';
 import { config } from '../config.js';
-import { addRobrunParticipant, getActiveRobrunSession, getRobrunSettings, removeRobrunParticipant } from './database.js';
-import { addAutoJoinGrant, clearAutoJoinGrants, deleteAutoJoinGrant, getRobrunFeatures, listAutoJoinGrants } from './featuresDatabase.js';
-import { syncParticipantChannelAccess } from './channels.js';
+import {
+  addRobrunParticipant,
+  getActiveRobrunSession,
+  getRobrunParticipant,
+  getRobrunSession,
+  getRobrunSettings,
+  removeRobrunParticipant,
+} from './database.js';
+import {
+  addAutoJoinGrant,
+  clearAutoJoinGrants,
+  createVoiceInvite,
+  deleteAutoJoinGrant,
+  getRobrunFeatures,
+  getVoiceInvite,
+  listAutoJoinGrants,
+  setVoiceInviteStatus,
+} from './featuresDatabase.js';
+import { resolveEmoji } from './panel.js';
 import type { RobrunSession } from './types.js';
-
-async function refreshPanel(client: Client, session: RobrunSession): Promise<void> {
-  const { publishRobrunPanel } = await import('./manager.js');
-  await publishRobrunPanel(client, session).catch(() => undefined);
-}
 
 function logError(action: string, e: unknown): void {
   console.error(`[Robrun] ❌ auto join ${action}:`, e instanceof Error ? e.message : e);
@@ -26,12 +49,19 @@ async function resolveMember(client: Client, userId: string): Promise<GuildMembe
   return guild.members.cache.get(userId) ?? guild.members.fetch(userId).catch(() => null);
 }
 
+async function refreshPanel(client: Client, session: RobrunSession): Promise<void> {
+  const { publishRobrunPanel } = await import('./manager.js');
+  await publishRobrunPanel(client, session).catch(() => undefined);
+}
+
 async function grantAutoJoinRole(client: Client, sessionId: number, userId: string, roleId: string): Promise<void> {
   if (!roleId) return;
   const member = await resolveMember(client, userId);
-  if (!member || member.roles.cache.has(roleId)) return; // never touch a pre-existing role
+  if (!member) return;
+  // A role the member already had is not ours: never track or remove it.
+  if (member.roles.cache.has(roleId)) return;
   try {
-    await member.roles.add(roleId, 'ROB RUN auto join');
+    await member.roles.add(roleId, 'ROB RUN player verification');
     await addAutoJoinGrant({ sessionId, userId, roleId });
   } catch (e) {
     logError('grant role', e);
@@ -76,7 +106,23 @@ export async function releaseAutoJoinRoles(client: Client, sessionId: number): P
   }
 }
 
-/** VoiceStateUpdate entry point. */
+function verificationContainer(input: {
+  title: string;
+  text: string;
+  codeLabel: string;
+  serverCode: string;
+  color?: number;
+}): ContainerBuilder {
+  return new ContainerBuilder()
+    .setAccentColor(input.color ?? 0x5865f2)
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`## ${input.title}`),
+      new TextDisplayBuilder().setContent(input.text),
+      new TextDisplayBuilder().setContent(`**${input.codeLabel}:** \`${input.serverCode || '—'}\``),
+    );
+}
+
+/** VoiceStateUpdate entry point: sends a DM verification request only. */
 export async function handleRobrunVoiceState(
   client: Client,
   oldState: VoiceState,
@@ -91,38 +137,132 @@ export async function handleRobrunVoiceState(
 
     const wasSelected = !!oldState.channelId && cfg.voiceChannelIds.includes(oldState.channelId);
     const isSelected = !!newState.channelId && cfg.voiceChannelIds.includes(newState.channelId);
-    if (wasSelected === isSelected) return; // moved between selected channels or unrelated ones
+    if (wasSelected === isSelected) return;
 
     const session = await getActiveRobrunSession();
-    if (!session) return;
+    if (!session || session.expires_at <= Date.now()) return;
 
     if (isSelected) {
       const member = await resolveMember(client, userId);
       if (!member || member.user.bot) return;
-      const settings = await getRobrunSettings();
-      const result = await addRobrunParticipant({
-        sessionId: session.id,
-        userId,
-        username: member.user.username,
-        displayName: member.displayName,
-        avatarUrl: member.user.displayAvatarURL({ size: 128, extension: 'png' }),
-        addedBy: 'auto_join',
-        source: 'auto_join',
-        maxParticipants: settings.max_participants,
-      });
-      if (result === 'full') return;
-      await grantAutoJoinRole(client, session.id, userId, cfg.roleId);
-      await syncParticipantChannelAccess(client, session.id, userId, true);
-      if (result === 'added') await refreshPanel(client, session);
+      if (await getRobrunParticipant(session.id, userId)) return;
+
+      const { invite, created } = await createVoiceInvite(session.id, userId);
+      if (!created) return;
+
+      try {
+        const user = await client.users.fetch(userId);
+        const container = verificationContainer({
+          title: cfg.title,
+          text: cfg.text,
+          codeLabel: cfg.serverCodeLabel,
+          serverCode: session.server_code,
+        });
+        const yes = new ButtonBuilder()
+          .setCustomId(`robrun:voice:yes:${invite.id}`)
+          .setLabel(cfg.yesLabel.slice(0, 80))
+          .setStyle(ButtonStyle.Success);
+        const no = new ButtonBuilder()
+          .setCustomId(`robrun:voice:no:${invite.id}`)
+          .setLabel(cfg.noLabel.slice(0, 80))
+          .setStyle(ButtonStyle.Secondary);
+        const yesEmoji = resolveEmoji(client, cfg.yesEmoji);
+        const noEmoji = resolveEmoji(client, cfg.noEmoji);
+        if (yesEmoji) { try { yes.setEmoji(yesEmoji); } catch { /* ignore */ } }
+        if (noEmoji) { try { no.setEmoji(noEmoji); } catch { /* ignore */ } }
+        container.addActionRowComponents(
+          new ActionRowBuilder<ButtonBuilder>().addComponents(yes, no),
+        );
+        const dm = await user.send({
+          components: [container],
+          flags: MessageFlags.IsComponentsV2,
+        });
+        await setVoiceInviteStatus(invite.id, 'pending', dm.id);
+      } catch (e) {
+        await setVoiceInviteStatus(invite.id, 'failed');
+        logError('verification DM', e);
+      }
       return;
     }
 
+    // Leaving a monitored channel: only applies when the admin enabled it.
     if (!cfg.removeOnLeave) return;
+    const participant = await getRobrunParticipant(session.id, userId);
+    if (!participant) return;
     const removed = await removeRobrunParticipant(session.id, userId);
     if (cfg.removeRoleOnLeave) await revokeAutoJoinRole(client, session.id, userId);
-    await syncParticipantChannelAccess(client, session.id, userId, false);
     if (removed) await refreshPanel(client, session);
   } catch (e) {
     logError('voice state', e);
   }
+}
+
+function outcomeContainer(text: string, color: number): ContainerBuilder {
+  return new ContainerBuilder()
+    .setAccentColor(color)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+}
+
+/** Yes / No buttons from the verification DM. */
+export async function handleVoiceInviteButton(
+  interaction: ButtonInteraction,
+  client: Client,
+  action: 'yes' | 'no',
+  inviteId: number,
+): Promise<void> {
+  const invite = await getVoiceInvite(inviteId);
+  if (!invite) {
+    await interaction.reply({ content: '❌ الطلب غير موجود.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (interaction.user.id !== invite.user_id) {
+    await interaction.reply({ content: '❌ هذا الطلب ليس لك.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (invite.status !== 'pending') {
+    await interaction.reply({ content: '⚠️ تمت معالجة هذا الطلب مسبقًا.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  const features = await getRobrunFeatures();
+  const cfg = features.autoJoin;
+  const session = await getRobrunSession(invite.session_id);
+  if (!session || session.status !== 'active' || session.expires_at <= Date.now()) {
+    await setVoiceInviteStatus(invite.id, 'expired');
+    await interaction.update({ components: [outcomeContainer(cfg.noSessionText, 0xed4245)] });
+    return;
+  }
+
+  if (action === 'no') {
+    await setVoiceInviteStatus(invite.id, 'declined');
+    await interaction.update({ components: [outcomeContainer(cfg.rejectText, 0x636366)] });
+    return;
+  }
+
+  // Acknowledge before role/panel work so Discord's 3s window is respected.
+  await interaction.deferUpdate();
+  const settings = await getRobrunSettings();
+  const member = interaction.member as GuildMember | null;
+  const result = await addRobrunParticipant({
+    sessionId: session.id,
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    displayName: member?.displayName ?? interaction.user.username,
+    avatarUrl: interaction.user.displayAvatarURL({ size: 128, extension: 'png' }),
+    addedBy: 'voice_verification',
+    source: 'auto_join',
+    maxParticipants: settings.max_participants,
+  });
+  if (result === 'full') {
+    await setVoiceInviteStatus(invite.id, 'declined');
+    await interaction.editReply({
+      components: [outcomeContainer(settings.texts.join_full || '❌ اكتمل العدد.', 0xed4245)],
+    });
+    return;
+  }
+
+  await grantAutoJoinRole(client, session.id, interaction.user.id, cfg.roleId);
+  await setVoiceInviteStatus(invite.id, 'accepted');
+  await refreshPanel(client, session);
+  await interaction.editReply({ components: [outcomeContainer(cfg.successText, 0x57f287)] });
 }

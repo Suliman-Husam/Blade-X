@@ -23,6 +23,8 @@ const featureDb = await import('../src/robrun/featuresDatabase.js');
 const panel = await import('../src/robrun/panel.js');
 const manager = await import('../src/robrun/manager.js');
 const autoJoin = await import('../src/robrun/autoJoin.js');
+const featureInteractions = await import('../src/robrun/featuresInteractions.js');
+const robrunInteractions = await import('../src/robrun/interactions.js');
 const types = await import('../src/robrun/types.js');
 
 const HOUR = 3_600_000;
@@ -262,6 +264,58 @@ async function main(): Promise<void> {
     await robrunDb.endRobrunSession(active.id, 'ended', 'test_cleanup');
   });
 
+  await test('Join confirmation does not treat the ephemeral message as the panel', async () => {
+    const active = await robrunDb.createRobrunSession({
+      guildId: process.env.GUILD_ID!,
+      serverCode: 'JOIN-CONFIRM',
+      startedAt: Date.now(),
+    });
+    await robrunDb.updateRobrunSessionPanel(active.id, '123456789012345678', '111111111111111111');
+
+    const handlers = new Map<string, Function>();
+    const client: any = {
+      on: (event: string, handler: Function) => { handlers.set(event, handler); return client; },
+      once: () => client,
+      isReady: () => false,
+      guilds: {
+        cache: new Map([
+          [process.env.GUILD_ID!, {
+            name: 'Test Guild',
+            emojis: { cache: new Map() },
+            members: { cache: new Map() },
+            channels: { cache: new Map() },
+          }],
+        ]),
+      },
+      user: { id: '999999999999999999' },
+    };
+    robrunInteractions.registerRobrun(client);
+    const handler = handlers.get('interactionCreate');
+    assert.ok(handler);
+
+    const replies: any[] = [];
+    const interaction: any = {
+      customId: `robrun:join:confirm:${active.id}`,
+      user: { id: '121212121212121212', username: 'confirming', bot: false, displayAvatarURL: () => '' },
+      member: { displayName: 'Confirming' },
+      guildId: process.env.GUILD_ID!,
+      // This is the ephemeral confirmation message id, not the panel id.
+      message: { id: '222222222222222222' },
+      isButton: () => true,
+      isRepliable: () => true,
+      replied: false,
+      deferred: false,
+      deferReply: async () => { interaction.deferred = true; },
+      editReply: async (p: any) => { replies.push(p); },
+      reply: async (p: any) => { replies.push(p); },
+    };
+    await handler(interaction);
+    assert.equal(await robrunDb.countRobrunParticipants(active.id), 1);
+    assert.match(JSON.stringify(replies), /تم تسجيلك|Members Joined/);
+    assert.doesNotMatch(JSON.stringify(replies), /لا يوجد سيرفر/);
+    await robrunDb.endRobrunSession(active.id, 'ended', 'test_cleanup');
+  });
+
   await test('renderTemplate removes unknown/null variables, keeps known ones', () => {
     const out = panel.renderTemplate('Hi {name} {missing} {empty}', { name: 'Blade', empty: null });
     assert.equal(out, 'Hi Blade');
@@ -340,6 +394,50 @@ async function main(): Promise<void> {
     assert.equal(view.isActive, true);
   });
 
+  await test('panel renders settlement, active announcement and conflict together', async () => {
+    const settings = await robrunDb.getRobrunSettings();
+    await featureDb.saveRobrunFeatures({
+      conflict: {
+        enabled: true,
+        title: 'War Zone',
+        emoji: '⚔️',
+        time: 1_800_000_000_000,
+        income: 1234,
+        currency: 'coins',
+        leaderMessage: 'Hold the line',
+        locations: [{ id: 'loc1', name: 'North Gate' }],
+        selectedLocationId: 'loc1',
+      },
+    });
+    const features = await featureDb.getRobrunFeatures();
+    const now = Date.now();
+    const fake = makeFakeDiscord('123456789012345678');
+    const view = panel.buildRobrunPanelPayload({
+      client: fake.client,
+      settings,
+      features,
+      joinedCount: 2,
+      image: { data: null, mime: null },
+      settlement: { level: '2', areas: [{ name: 'Alpha', number: 1 }] },
+      announcement: { title: 'ROB RUN News', content: 'Settlement updated', emoji: '📣' },
+      session: {
+        id: 101, guild_id: process.env.GUILD_ID!, server_code: 'X',
+        status: 'active' as const, started_at: now, expires_at: now + 7 * DAY,
+        duration_ms: 7 * DAY, ended_at: null, end_reason: null,
+        panel_channel_id: null, panel_message_id: null, created_by: null, created_at: now,
+      },
+    });
+    const json = JSON.stringify(view.container.toJSON());
+    assert.match(json, /Settlement/);
+    assert.match(json, /Alpha/);
+    assert.match(json, /ROB RUN News/);
+    assert.match(json, /Settlement updated/);
+    assert.match(json, /War Zone/);
+    assert.match(json, /North Gate/);
+    assert.match(json, /Hold the line/);
+    assert.match(json, /1,234 coins/);
+  });
+
   await test('one panel message survives start/end/restart/expiry and is recreated once if deleted', async () => {
     const channelId = '123456789012345678';
     const fake = makeFakeDiscord(channelId);
@@ -400,13 +498,17 @@ async function main(): Promise<void> {
 
   await test('feature config persists, merges and sanitizes values', async () => {
     const saved = await featureDb.saveRobrunFeatures({
-      settlement: {
-        level: '4',
-        areas: [
-          { id: 'a1', name: 'North Base', number: 1 },
-          { id: 'a2', name: 'South Base', number: 2 },
-          { id: 'a1', name: 'duplicate id', number: 9 },
+      info: {
+        pages: [
+          { id: 'p1', title: 'Page One', description: 'First', imageUrl: 'https://example.com/1.png' },
+          { id: 'p2', title: 'Page Two', description: 'Second' },
+          { id: 'p1', title: 'duplicate', description: 'ignored' },
         ],
+        nextEmoji: '⏭️',
+      },
+      conflict: {
+        locations: [{ id: 'l1', name: 'North Gate' }, { id: 'l1', name: 'duplicate' }],
+        time: 1_800_000_000_000,
       },
       autoJoin: {
         enabled: true,
@@ -414,13 +516,176 @@ async function main(): Promise<void> {
       },
       help: { cooldownSeconds: 999999 },
     });
-    assert.equal(saved.settlement.level, '4');
-    assert.deepEqual(saved.settlement.areas.map((a) => a.name), ['North Base', 'South Base']);
+    assert.deepEqual(saved.info.pages.map((p) => p.title), ['Page One', 'Page Two']);
+    assert.equal(saved.info.nextEmoji, '⏭️');
+    assert.deepEqual(saved.conflict.locations.map((l) => l.name), ['North Gate']);
+    assert.equal(saved.conflict.time, 1_800_000_000_000);
     assert.deepEqual(saved.autoJoin.voiceChannelIds, ['123456789012345678']);
     assert.equal(saved.help.cooldownSeconds, 86_400);
     const reloaded = await featureDb.getRobrunFeatures();
-    assert.equal(reloaded.settlement.areas.length, 2);
+    assert.equal(reloaded.info.pages.length, 2);
     assert.equal(reloaded.autoJoin.enabled, true);
+  });
+
+  await test('Info gallery images are stored per page and removable', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 5, 6, 7]);
+    await featureDb.setInfoImage('p1', png, 'image/png');
+    const loaded = await featureDb.getInfoImage('p1');
+    assert.equal(loaded.mime, 'image/png');
+    assert.ok(loaded.data && Buffer.compare(loaded.data, png) === 0);
+    assert.ok((await featureDb.listInfoImagePages()).includes('p1'));
+    await featureDb.setInfoImage('p1', null, null);
+    assert.equal((await featureDb.getInfoImage('p1')).data, null);
+  });
+
+  await test('Info gallery navigates 10 pages in place and enforces bounds', async () => {
+    const pages = Array.from({ length: 10 }, (_, i) => ({
+      id: `p${i + 1}`,
+      imageUrl: '',
+      title: `Info ${i + 1}`,
+      description: `Desc ${i + 1}`,
+      emoji: '',
+    }));
+    await featureDb.saveRobrunFeatures({ info: { enabled: true, pages, prevEmoji: '◀️', nextEmoji: '▶️' } });
+    const client: any = {
+      guilds: { cache: new Map([[process.env.GUILD_ID!, { emojis: { cache: new Map() } }]]) },
+    };
+    let payload: any = null;
+    const interaction: any = {
+      isButton: () => true,
+      isStringSelectMenu: () => false,
+      isModalSubmit: () => false,
+      user: { id: '111111111111111111', username: 'viewer' },
+      customId: 'robrun:info',
+      replied: false,
+      deferred: false,
+      isRepliable: () => true,
+      reply: async (p: any) => { payload = p; },
+      update: async (p: any) => { payload = p; },
+    };
+    const render = () => JSON.stringify((payload?.components || []).map((c: any) => (typeof c.toJSON === 'function' ? c.toJSON() : c)));
+
+    assert.equal(await featureInteractions.handleRobrunFeatureInteraction(interaction, client), true);
+    assert.match(render(), /Info 1/);
+    assert.match(render(), /Desc 1/);
+
+    interaction.customId = 'robrun:info:111111111111111111:0:next';
+    await featureInteractions.handleRobrunFeatureInteraction(interaction, client);
+    assert.match(render(), /Info 2/);
+    assert.match(render(), /Desc 2/);
+
+    interaction.customId = 'robrun:info:111111111111111111:9:next';
+    await featureInteractions.handleRobrunFeatureInteraction(interaction, client);
+    assert.match(render(), /Info 10/);
+    assert.match(render(), /"disabled":true/);
+
+    payload = null;
+    interaction.customId = 'robrun:info:222222222222222222:0:next';
+    await featureInteractions.handleRobrunFeatureInteraction(interaction, client);
+    assert.match(JSON.stringify(payload), /ليس لك/, 'another member cannot drive the gallery');
+  });
+
+  await test('voice verification invites are unique per session and member', async () => {
+    const first = await featureDb.createVoiceInvite(900010, '111111111111111111');
+    assert.equal(first.created, true);
+    const duplicate = await featureDb.createVoiceInvite(900010, '111111111111111111');
+    assert.equal(duplicate.created, false);
+    assert.equal(duplicate.invite.id, first.invite.id);
+    assert.equal(await featureDb.setVoiceInviteStatus(first.invite.id, 'accepted', '999999999999999999'), true);
+    assert.equal(await featureDb.setVoiceInviteStatus(first.invite.id, 'declined'), false);
+    assert.equal((await featureDb.getVoiceInvite(first.invite.id))?.status, 'accepted');
+  });
+
+  await test('voice entry sends a consent DM and registers only after Yes', async () => {
+    const voiceId = '555555555555555555';
+    const roleId = '666666666666666666';
+    const userId = '777777777777777777';
+    await featureDb.saveRobrunFeatures({ autoJoin: { enabled: true, voiceChannelIds: [voiceId], roleId } });
+    const session = await robrunDb.createRobrunSession({
+      guildId: process.env.GUILD_ID!,
+      serverCode: 'CONSENT-1',
+      startedAt: Date.now(),
+    });
+
+    const sent: any[] = [];
+    const roleCache = new Map<string, any>();
+    const member: any = {
+      id: userId,
+      user: { id: userId, username: 'voiceuser', bot: false, displayAvatarURL: () => '' },
+      displayName: 'Voice User',
+      roles: {
+        cache: roleCache,
+        add: async (id: string) => { roleCache.set(id, { id }); },
+        remove: async (id: string) => { roleCache.delete(id); },
+      },
+    };
+    const guild: any = {
+      members: { cache: new Map([[userId, member]]), fetch: async () => member },
+      channels: { cache: new Map([[voiceId, { id: voiceId, type: 2 }]]) },
+      emojis: { cache: new Map() },
+    };
+    const client: any = {
+      user: { id: '888888888888888888' },
+      guilds: { cache: new Map([[process.env.GUILD_ID!, guild]]) },
+      users: { fetch: async () => ({ send: async (payload: any) => { sent.push(payload); return { id: '999999999999999999' }; } }) },
+    };
+
+    await autoJoin.handleRobrunVoiceState(
+      client,
+      { id: userId, channelId: null } as any,
+      { id: userId, channelId: voiceId } as any,
+    );
+    assert.equal(await robrunDb.countRobrunParticipants(session.id), 0, 'must not auto-register');
+    assert.equal(sent.length, 1, 'must send one verification DM');
+    const invite = (await featureDb.listVoiceInvites(10)).find((v) => v.session_id === session.id && v.user_id === userId);
+    assert.ok(invite);
+    assert.equal(invite!.status, 'pending');
+
+    const otherUpdates: any[] = [];
+    await autoJoin.handleVoiceInviteButton(
+      { user: { id: '999999999999999999', username: 'other' }, member: null, update: async (p: any) => otherUpdates.push(p), reply: async (p: any) => otherUpdates.push(p) } as any,
+      client,
+      'yes',
+      invite!.id,
+    );
+    assert.equal(await robrunDb.countRobrunParticipants(session.id), 0, 'another user cannot confirm');
+    assert.equal((await featureDb.getVoiceInvite(invite!.id))?.status, 'pending');
+
+    const updates: any[] = [];
+    await autoJoin.handleVoiceInviteButton(
+      {
+        user: { id: userId, username: 'voiceuser', displayAvatarURL: () => '' },
+        member,
+        deferUpdate: async () => undefined,
+        editReply: async (p: any) => updates.push(p),
+        update: async (p: any) => updates.push(p),
+        reply: async (p: any) => updates.push(p),
+      } as any,
+      client,
+      'yes',
+      invite!.id,
+    );
+    assert.equal(await robrunDb.countRobrunParticipants(session.id), 1);
+    assert.equal((await featureDb.getVoiceInvite(invite!.id))?.status, 'accepted');
+    assert.equal(roleCache.has(roleId), true);
+    assert.ok(updates.length > 0);
+    await robrunDb.endRobrunSession(session.id, 'ended', 'test_cleanup');
+  });
+
+  await test('per-session settlement is stored, cleared and archived', async () => {
+    await featureDb.ensureSessionSettlement(900020);
+    const saved = await featureDb.saveSessionSettlement(900020, '5', [
+      { id: 'z1', name: 'Zone 1', number: 1 },
+      { id: 'z2', name: 'Zone 2', number: 2 },
+    ]);
+    assert.equal(saved.level, '5');
+    assert.equal(saved.areas.length, 2);
+    await featureDb.clearSessionSettlement(900020);
+    const cleared = await featureDb.getSessionSettlement(900020);
+    assert.ok(cleared?.cleared_at);
+    // Archived, not destroyed.
+    assert.equal(cleared?.areas.length, 2);
+    assert.equal(cleared?.level, '5');
   });
 
   await test('auto-join grants only track roles granted by the system', async () => {
@@ -513,6 +778,118 @@ async function main(): Promise<void> {
     assert.equal(await featureDb.getAnnouncement(a.id), undefined);
   });
 
+  await test('custom server duration is stored and drives expires_at', async () => {
+    const duration = 3 * DAY + 5 * HOUR;
+    const startedAt = Date.now();
+    const s = await robrunDb.createRobrunSession({
+      guildId: process.env.GUILD_ID!,
+      serverCode: 'DURATION',
+      startedAt,
+      durationMs: duration,
+    });
+    assert.equal(s.duration_ms, duration);
+    assert.equal(s.expires_at - s.started_at, duration);
+    await robrunDb.endRobrunSession(s.id, 'ended', 'test_cleanup');
+  });
+
+  await test('wipe deletes only selected channel content and protects the panel', async () => {
+    const wipe = await import('../src/robrun/wipe.js');
+    const settings = await robrunDb.getRobrunSettings();
+    const latest = await robrunDb.getLatestRobrunSession();
+    const protectedIds = [...new Set([settings.panel_message_id, latest?.panel_message_id].filter(Boolean) as string[])];
+
+    const textMessages = new Map<string, any>();
+    const makeMessage = (id: string) => ({
+      id,
+      createdTimestamp: Date.now() - 60_000,
+      delete: async () => { textMessages.delete(id); },
+    });
+    for (const id of protectedIds) textMessages.set(id, makeMessage(id));
+    for (const id of ['100000000000000001', '100000000000000002', '100000000000000003']) textMessages.set(id, makeMessage(id));
+
+    const textChannel: any = {
+      id: '123456789012345678',
+      name: 'wipe-text',
+      type: 0,
+      isTextBased: () => true,
+      messages: {
+        fetch: async ({ limit, before }: any) => {
+          const all = [...textMessages.values()].sort((a, b) => b.id.localeCompare(a.id));
+          const filtered = before ? all.filter((m) => m.id < before) : all;
+          return new Map(filtered.slice(0, limit).map((m) => [m.id, m]));
+        },
+        bulkDelete: async (chunk: any) => {
+          const values = Array.isArray(chunk) ? chunk : [...chunk.values()];
+          for (const m of values) textMessages.delete(m.id);
+        },
+      },
+    };
+
+    const forumThreads: any[] = [];
+    const thread = (id: string) => ({ id, delete: async () => { forumThreads.push(id); } });
+    const activeThreads = [thread('300000000000000001'), thread('300000000000000002')];
+    const forumChannel: any = {
+      id: '223456789012345678',
+      name: 'wipe-forum',
+      type: 15,
+      threads: {
+        fetchActive: async () => ({ threads: new Map(activeThreads.map((t) => [t.id, t])) }),
+        fetchArchived: async () => ({ threads: new Map(), hasMore: false }),
+      },
+    };
+
+    const untouchedMessages = new Map<string, any>([['200000000000000001', makeMessage('200000000000000001')]]);
+    const otherChannel: any = {
+      id: '323456789012345678',
+      name: 'other-text',
+      type: 0,
+      isTextBased: () => true,
+      messages: {
+        fetch: async () => new Map(untouchedMessages),
+        bulkDelete: async (chunk: any) => {
+          const values = Array.isArray(chunk) ? chunk : [...chunk.values()];
+          for (const m of values) untouchedMessages.delete(m.id);
+        },
+      },
+    };
+
+    const guild: any = {
+      channels: {
+        cache: new Map([
+          [textChannel.id, textChannel],
+          [forumChannel.id, forumChannel],
+          [otherChannel.id, otherChannel],
+        ]),
+      },
+    };
+    const client: any = { guilds: { cache: new Map([[process.env.GUILD_ID!, guild]]) } };
+
+    await wipe.saveWipeConfig({
+      enabled: true,
+      channelIds: [textChannel.id, forumChannel.id],
+      intervalDays: 7,
+      announcement: { enabled: false },
+    });
+    const result = await wipe.runRobrunWipe(client, 'manual');
+    assert.equal(result.ok, true, result.error);
+    assert.equal(forumThreads.length, 2);
+    for (const id of protectedIds) assert.equal(textMessages.has(id), true, `protected ${id} was deleted`);
+    assert.equal(textMessages.size, protectedIds.length);
+    assert.equal(untouchedMessages.size, 1, 'unselected channel must not be wiped');
+    assert.ok((await wipe.getWipeConfig()).lastWipeAt > 0);
+    assert.ok((await featureDb.listWipeLogs(10)).length >= 2);
+
+    // Due time is persisted: a restart does not repeat a future wipe, but a due one runs.
+    const saved = await wipe.getWipeConfig();
+    const logCount = (await featureDb.listWipeLogs(50)).length;
+    await wipe.saveWipeConfig({ ...saved, nextWipeAt: saved.nextWipeAt });
+    await wipe.checkScheduledWipe(client);
+    assert.equal((await featureDb.listWipeLogs(50)).length, logCount, 'future wipe must not repeat');
+    await wipe.saveWipeConfig({ ...saved, nextWipeAt: 1 });
+    await wipe.checkScheduledWipe(client);
+    assert.ok((await featureDb.listWipeLogs(50)).length > logCount, 'due wipe runs after restart');
+  });
+
   await test('only Robrun tables are added by the module', async () => {
     const { dbClient } = await import('../src/database.js');
     const tables = await dbClient.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'robrun_%' ORDER BY name");
@@ -522,10 +899,15 @@ async function main(): Promise<void> {
       'robrun_clan_requests',
       'robrun_feature_settings',
       'robrun_help_requests',
+      'robrun_info_images',
       'robrun_participants',
       'robrun_session_channels',
+      'robrun_session_settlement',
       'robrun_sessions',
       'robrun_settings',
+      'robrun_voice_invites',
+      'robrun_wipe_logs',
+      'robrun_wipe_settings',
     ]);
   });
 

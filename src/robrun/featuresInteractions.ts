@@ -3,6 +3,7 @@
 // ============================================================
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
@@ -28,10 +29,12 @@ import {
 import { config } from '../config.js';
 import { getActiveRobrunSession, getRobrunSettings, listRobrunParticipants } from './database.js';
 import { hexToInt, type RobrunHelpTypeConfig } from './features.js';
+import { resolveEmoji } from './panel.js';
 import {
   createClanRequest,
   createHelpRequest,
   getClanRequest,
+  getInfoImage,
   getLastHelpRequest,
   getRobrunFeatures,
   markClanRequestInvited,
@@ -61,8 +64,18 @@ function errorContainer(text: string): ContainerBuilder {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
 }
 
+function formatHelpFooter(template: string, ms: number): string {
+  const date = new Date(ms);
+  const dateText = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const timeText = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+  return String(template || '')
+    .replace(/\{date\}/g, dateText)
+    .replace(/\{time\}/g, timeText)
+    .replace(/\{timestamp\}/g, String(Math.floor(ms / 1000)));
+}
+
 function imageGallery(url: string): MediaGalleryBuilder | null {
-  if (!url || !/^https?:\/\//i.test(url)) return null;
+  if (!url || !/^(https?:\/\/|attachment:\/\/)/i.test(url)) return null;
   try {
     return new MediaGalleryBuilder().addItems(
       new MediaGalleryItemBuilder().setURL(url).setDescription('ROB RUN'),
@@ -72,33 +85,111 @@ function imageGallery(url: string): MediaGalleryBuilder | null {
   }
 }
 
-async function replyEphemeral(interaction: Interaction, container: ContainerBuilder): Promise<void> {
-  const payload = { components: [container], flags: V2 | EPHEMERAL };
+async function replyEphemeral(
+  interaction: Interaction,
+  container: ContainerBuilder,
+  files: AttachmentBuilder[] = [],
+): Promise<void> {
+  const payload: any = { components: [container], flags: V2 | EPHEMERAL };
+  if (files.length > 0) payload.files = files;
   if (interaction.isRepliable()) {
-    if (interaction.replied || interaction.deferred) await interaction.followUp(payload as any);
-    else await interaction.reply(payload as any);
+    if (interaction.replied || interaction.deferred) await interaction.followUp(payload);
+    else await interaction.reply(payload);
+  }
+}
+
+function imageExtensionForMime(mime: string | null): string {
+  switch ((mime ?? '').toLowerCase()) {
+    case 'image/jpeg': return 'jpg';
+    case 'image/webp': return 'webp';
+    case 'image/gif': return 'gif';
+    default: return 'png';
   }
 }
 
 // ============================================================
-// Info
+// Info gallery
 // ============================================================
+async function buildInfoContainer(
+  client: Client,
+  features: Awaited<ReturnType<typeof getRobrunFeatures>>,
+  userId: string,
+  index: number,
+): Promise<{ container: ContainerBuilder; files: AttachmentBuilder[] }> {
+  const pages = features.info.pages.slice(0, 10);
+  const safeIndex = Math.min(Math.max(0, index), Math.max(0, pages.length - 1));
+  const page = pages[safeIndex];
+  const container = new ContainerBuilder().setAccentColor(hexToInt(features.info.accentColor));
+  const files: AttachmentBuilder[] = [];
+  if (!page) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('لا توجد صفحات Info.'));
+    return { container, files };
+  }
+  let galleryUrl = page.imageUrl;
+  const uploaded = await getInfoImage(page.id).catch(() => ({ data: null, mime: null }));
+  if (uploaded.data && uploaded.data.length > 0) {
+    const name = `info-${page.id}.${imageExtensionForMime(uploaded.mime)}`;
+    files.push(new AttachmentBuilder(uploaded.data, { name }));
+    galleryUrl = `attachment://${name}`;
+  }
+  const gallery = imageGallery(galleryUrl);
+  if (gallery) container.addMediaGalleryComponents(gallery);
+  const heading = [resolveEmoji(client, page.emoji), page.title].filter(Boolean).join(' ');
+  if (heading) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${heading}`.slice(0, 4000)));
+  if (page.description) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(page.description.slice(0, 3900)));
+  }
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`-# ${safeIndex + 1} / ${pages.length}`),
+  );
+
+  const prev = new ButtonBuilder()
+    .setCustomId(`robrun:info:${userId}:${safeIndex}:prev`)
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(safeIndex <= 0);
+  const next = new ButtonBuilder()
+    .setCustomId(`robrun:info:${userId}:${safeIndex}:next`)
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(safeIndex >= pages.length - 1);
+  const prevEmoji = resolveEmoji(client, features.info.prevEmoji);
+  const nextEmoji = resolveEmoji(client, features.info.nextEmoji);
+  if (prevEmoji) { try { prev.setEmoji(prevEmoji); } catch { /* ignore */ } }
+  if (nextEmoji) { try { next.setEmoji(nextEmoji); } catch { /* ignore */ } }
+  if (!prevEmoji) prev.setLabel('‹');
+  if (!nextEmoji) next.setLabel('›');
+  container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(prev, next));
+  return { container, files };
+}
+
 async function handleInfo(interaction: ButtonInteraction, client: Client): Promise<void> {
   const features = await getRobrunFeatures();
   if (!features.info.enabled) {
     await replyEphemeral(interaction, errorContainer('Info is disabled.'));
     return;
   }
-  const container = new ContainerBuilder().setAccentColor(hexToInt(features.info.accentColor));
-  container.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(`## ${features.info.emoji ? `${features.info.emoji} ` : ''}${features.info.title}`),
-  );
-  if (features.info.text) {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(features.info.text.slice(0, 3900)));
+  const view = await buildInfoContainer(client, features, interaction.user.id, 0);
+  await replyEphemeral(interaction, view.container, view.files);
+}
+
+async function handleInfoNav(
+  interaction: ButtonInteraction,
+  client: Client,
+  userId: string,
+  index: number,
+  direction: 'prev' | 'next',
+): Promise<void> {
+  if (interaction.user.id !== userId) {
+    await interaction.reply({ content: '❌ هذا العرض ليس لك.', flags: EPHEMERAL });
+    return;
   }
-  const gallery = imageGallery(features.info.imageUrl);
-  if (gallery) container.addMediaGalleryComponents(gallery);
-  await replyEphemeral(interaction, container);
+  const features = await getRobrunFeatures();
+  const target = direction === 'prev' ? index - 1 : index + 1;
+  const view = await buildInfoContainer(client, features, userId, target);
+  await interaction.update({
+    components: [view.container],
+    files: view.files,
+    attachments: [],
+  });
 }
 
 // ============================================================
@@ -118,19 +209,22 @@ async function handleHelpButton(interaction: ButtonInteraction): Promise<void> {
   const types = features.help.types;
   const menu = new StringSelectMenuBuilder()
     .setCustomId('robrun:help:select')
-    .setPlaceholder('اختر نوع المساعدة...')
+    .setPlaceholder(features.help.selectPlaceholder.slice(0, 150))
     .addOptions(
       (Object.entries(types) as Array<[string, RobrunHelpTypeConfig]>).map(([key, t]) =>
         new StringSelectMenuOptionBuilder()
           .setLabel(t.label.slice(0, 100))
           .setValue(key)
           .setDescription(t.text.slice(0, 100))
-          .setEmoji(t.emoji || '❔'),
+          .setEmoji(resolveEmoji(interaction.client as Client, t.emoji) || '❔'),
       ),
     );
+  const title = [features.help.titleEmoji, features.help.title].filter(Boolean).join(' ');
   const container = new ContainerBuilder()
     .setAccentColor(hexToInt(features.help.accentColor))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🚨 Emergency Help\nاختر نوع الطلب ثم أضف تفاصيل إن أردت.'))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      [`## ${title}`.slice(0, 4000), features.help.description].filter(Boolean).join('\n').slice(0, 3900),
+    ))
     .addActionRowComponents(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
   await replyEphemeral(interaction, container);
 }
@@ -200,48 +294,54 @@ async function handleHelpModal(interaction: ModalSubmitInteraction, client: Clie
     return;
   }
 
-  const mentionParts: string[] = [];
+  const participantIds = features.help.mentionPlayers && session
+    ? (await listRobrunParticipants(session.id)).slice(0, 80).map((p) => p.user_id)
+    : [];
+  const mentionParts: string[] = [`<@${interaction.user.id}>`];
   if (features.help.mentionRoleId) mentionParts.push(`<@&${features.help.mentionRoleId}>`);
-  else if (features.help.mentionPlayers && session) {
-    const participants = await listRobrunParticipants(session.id);
-    mentionParts.push(...participants.slice(0, 80).map((p) => `<@${p.user_id}>`));
-  }
+  mentionParts.push(...participantIds.map((id) => `<@${id}>`));
 
   const container = new ContainerBuilder().setAccentColor(hexToInt(features.help.accentColor));
-  const line = [
-    `## ${typeConfig.emoji ? `${typeConfig.emoji} ` : ''}Emergency Help`,
-    `**Type:** ${typeConfig.label}`,
-    `**From:** ${interaction.user.username} (\`${interaction.user.id}\`)`,
-    details ? `**Details:** ${details}` : '',
-    `**Time:** <t:${Math.floor(now / 1000)}:f>`,
-  ].filter(Boolean).join('\n');
+  const title = [features.help.titleEmoji, features.help.title].filter(Boolean).join(' ');
+  const meta = [
+    `## ${title}`.slice(0, 4000),
+    `**${features.help.typeLabel}:** ${[resolveEmoji(client, typeConfig.emoji), typeConfig.label].filter(Boolean).join(' ')}`,
+    `**${features.help.fromLabel}:** ${interaction.user.username}`,
+  ].join('\n');
   const avatar = interaction.user.displayAvatarURL({ size: 128, extension: 'png' });
   try {
     container.addSectionComponents(
       new SectionBuilder()
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(line))
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(meta))
         .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatar).setDescription('requester')),
     );
   } catch {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(line));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(meta));
   }
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${typeConfig.text}`));
+
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    `**${features.help.detailsHeading}:**\n${(details || typeConfig.text).split('\n').map((line) => `> ${line}`).join('\n')}`.slice(0, 3900),
+  ));
   const gallery = imageGallery(features.help.imageUrl);
   if (gallery) {
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
     container.addMediaGalleryComponents(gallery);
   }
-
-  const components: any[] = [container];
-  if (mentionParts.length > 0) {
-    components.unshift(new TextDisplayBuilder().setContent(mentionParts.join(' ').slice(0, 3900)));
+  const footer = formatHelpFooter(features.help.footerText, now);
+  if (footer) {
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${footer}`.slice(0, 4000)));
   }
+
+  const components: any[] = [
+    new TextDisplayBuilder().setContent(mentionParts.join(' ').slice(0, 3900)),
+    container,
+  ];
   const allowedMentions = {
     parse: [] as string[],
     roles: features.help.mentionRoleId ? [features.help.mentionRoleId] : [],
-    users: !features.help.mentionRoleId && features.help.mentionPlayers && session
-      ? (await listRobrunParticipants(session.id)).slice(0, 80).map((p) => p.user_id)
-      : [],
+    users: [interaction.user.id, ...participantIds],
   };
 
   try {
@@ -407,16 +507,39 @@ async function handleClanConfirm(interaction: ButtonInteraction, client: Client,
     console.error('[Robrun] ⚠️ clan message update:', e);
   }
 
+  let dmResult = '';
   if (features.clan.notifyDm) {
+    const vars = { game_player_id: request.game_player_id };
+    const apply = (value: string) => String(value || '').replace(/\{game_player_id\}/g, vars.game_player_id);
     try {
       const user = await client.users.fetch(request.discord_id);
-      await user.send(`✅ تمت معالجة طلب دعوة الكلان الخاص بك. Game Player ID: \`${request.game_player_id}\``);
+      const dm = new ContainerBuilder().setAccentColor(hexToInt(features.clan.dmAccentColor));
+      const dmEmoji = resolveEmoji(client, features.clan.dmEmoji);
+      const dmTitle = [dmEmoji, apply(features.clan.dmTitle)].filter(Boolean).join(' ');
+      dm.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`## ${dmTitle}`.slice(0, 4000)),
+        new TextDisplayBuilder().setContent(apply(features.clan.dmText).slice(0, 3900)),
+        new TextDisplayBuilder().setContent(apply(features.clan.dmConfirmText).slice(0, 3900)),
+        new TextDisplayBuilder().setContent(
+          `**${features.clan.dmPlayerIdText}:** \`${request.game_player_id}\``.slice(0, 3900),
+        ),
+      );
+      const gallery = imageGallery(features.clan.dmImageUrl);
+      if (gallery) dm.addMediaGalleryComponents(gallery);
+      if (features.clan.dmFooter) {
+        dm.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
+        dm.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${features.clan.dmFooter}`.slice(0, 4000)));
+      }
+      await user.send({ components: [dm], flags: MessageFlags.IsComponentsV2 });
+      dmResult = features.clan.dmSuccessText;
     } catch {
-      /* DMs may be closed */
+      dmResult = features.clan.dmFailureText;
     }
   }
 
-  await interaction.editReply({ content: '✅ تم تسجيل الدعوة وإبلاغ العضو.' });
+  await interaction.editReply({
+    content: ['✅ تم تسجيل الدعوة.', dmResult].filter(Boolean).join(' '),
+  });
 }
 
 // ============================================================
@@ -431,6 +554,13 @@ export async function handleRobrunFeatureInteraction(
 
   if (interaction.isButton()) {
     if (id === 'robrun:info') { await handleInfo(interaction, client); return true; }
+    if (id.startsWith('robrun:info:')) {
+      const [, , userId, rawIndex, direction] = id.split(':');
+      if (direction === 'prev' || direction === 'next') {
+        await handleInfoNav(interaction, client, userId, Number(rawIndex), direction);
+        return true;
+      }
+    }
     if (id === 'robrun:help') { await handleHelpButton(interaction); return true; }
     if (id === 'robrun:clan') { await handleClanButton(interaction); return true; }
     if (id.startsWith('robrun:clan:confirm:')) {

@@ -48,6 +48,9 @@ function mapSession(row: Record<string, unknown>): RobrunSession {
     status: String(row.status ?? 'active') as RobrunSessionStatus,
     started_at: Number(row.started_at ?? 0),
     expires_at: Number(row.expires_at ?? 0),
+    duration_ms: row.duration_ms != null
+      ? Number(row.duration_ms)
+      : Math.max(0, Number(row.expires_at ?? 0) - Number(row.started_at ?? 0)),
     ended_at: row.ended_at != null ? Number(row.ended_at) : null,
     end_reason: row.end_reason != null ? String(row.end_reason) : null,
     panel_channel_id: row.panel_channel_id != null ? String(row.panel_channel_id) : null,
@@ -148,6 +151,13 @@ export async function initRobrunDatabase(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_robrun_participants_session
       ON robrun_participants(session_id, joined_at);
   `);
+
+  // Additive migration: custom session duration (existing rows keep 7 days).
+  const columns = await dbClient.execute('PRAGMA table_info(robrun_sessions)');
+  const hasDuration = columns.rows.some((row) => String((row as any).name) === 'duration_ms');
+  if (!hasDuration) {
+    await dbClient.execute(`ALTER TABLE robrun_sessions ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT ${ROBRUN_DURATION_MS}`);
+  }
 
   const ts = nowMs();
   await dbClient.execute({
@@ -306,20 +316,23 @@ export async function createRobrunSession(input: {
   guildId: string;
   serverCode: string;
   startedAt?: number;
+  durationMs?: number;
   createdBy?: string | null;
   panelChannelId?: string | null;
 }): Promise<RobrunSession> {
   const startedAt = input.startedAt ?? nowMs();
-  const expiresAt = startedAt + ROBRUN_DURATION_MS;
+  const durationMs = Math.max(60_000, Math.trunc(input.durationMs ?? ROBRUN_DURATION_MS));
+  const expiresAt = startedAt + durationMs;
   const res = await dbClient.execute({
     sql: `INSERT INTO robrun_sessions
-      (guild_id, server_code, status, started_at, expires_at, panel_channel_id, created_by, created_at)
-      VALUES (?, ?, 'active', ?, ?, ?, ?, ?)`,
+      (guild_id, server_code, status, started_at, expires_at, duration_ms, panel_channel_id, created_by, created_at)
+      VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
     args: [
       input.guildId,
       input.serverCode,
       startedAt,
       expiresAt,
+      durationMs,
       input.panelChannelId ?? null,
       input.createdBy ?? null,
       startedAt,

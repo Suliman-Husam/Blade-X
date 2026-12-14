@@ -2552,6 +2552,9 @@ let robrunMemberSearchTimer = null;
 let robrunMemberResults = [];
 let robrunSelectedMember = null;
 let robrunPreviewTimer = null;
+let robrunAnnouncementEditing = null;
+let robrunAnnouncementRows = [];
+let robrunInfoImagePages = new Set();
 
 const ROBRUN_STATUS_META = {
   active: { cls: 'success', ar: 'نشط', en: 'Active' },
@@ -2805,6 +2808,7 @@ async function pageRobrun() {
       <div class="card"><div class="label">📁 القناة</div><div class="value" style="font-size:16px">${settings.channel_id ? escapeHtml(channelName(settings.channel_id)) : '—'}</div><div class="sub">${escapeHtml(settings.channel_id || '')}</div></div>
       <div class="card"><div class="label">🚀 بدأ في</div><div class="value" style="font-size:14px">${formatDate(session.started_at)}</div></div>
       <div class="card"><div class="label">🏁 ينتهي في</div><div class="value" style="font-size:14px">${formatDate(session.expires_at)}</div></div>
+      <div class="card"><div class="label">⏱️ مدة الجلسة</div><div class="value" style="font-size:16px">${robrunFormatMs(session.duration_ms || (session.expires_at - session.started_at)).text}</div></div>
     </div>` : `
     <div class="panel">
       <div class="panel-header"><div class="panel-title">🎯 لا يوجد سيرفر متاح حاليًا</div></div>
@@ -2824,7 +2828,7 @@ async function pageRobrun() {
         </div>
       </div>
       <div class="panel-desc">
-        تحكم كامل في سيرفر Robrun: بدء/إنهاء/إعادة تشغيل، مدة 7 أيام محسوبة من وقت البدء، لوحة Discord دائمة واحدة، وتسجيل مشاركين حقيقي في Turso.
+        تحكم كامل في سيرفر Robrun: بدء/إنهاء/إعادة تشغيل، مدة قابلة للتخصيص (الافتراضي 7 أيام)، لوحة Discord دائمة واحدة، وتسجيل مشاركين حقيقي في Turso.
       </div>
       ${channelWarning}
       ${!settings.channel_id ? '<div class="panel-desc" style="color:var(--warning)">⚠️ اختر قناة اللوحة أولًا قبل بدء السيرفر.</div>' : ''}
@@ -2851,6 +2855,21 @@ async function pageRobrun() {
     <div class="panel">
       <div class="panel-header"><div class="panel-title">⚙️ إدارة سريعة</div></div>
       <div class="form-grid">
+        <div class="form-row">
+          <label>Server Duration — مدة الجلسة الجديدة</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="rb-duration-days" type="number" min="0" max="365" value="7" style="width:110px"> يوم
+            <input id="rb-duration-hours" type="number" min="0" max="23" value="0" style="width:110px"> ساعة
+            <select id="rb-duration-preset" onchange="robrunApplyDurationPreset(this.value)" style="width:170px">
+              <option value="7:0">7 Days (Default)</option>
+              <option value="3:0">3 Days</option>
+              <option value="10:0">10 Days</option>
+              <option value="14:0">14 Days</option>
+              <option value="">Custom</option>
+            </select>
+          </div>
+          <span class="hint">الافتراضي 7 أيام. تُحفظ started_at وexpires_at وduration_ms في Turso ولا تتأثر بإعادة تشغيل البوت.</span>
+        </div>
         <div class="form-row">
           <label>قناة لوحة Robrun</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2894,9 +2913,25 @@ async function pageRobrun() {
   robrunStartLivePoll(robrunPollManager);
 }
 
+function robrunApplyDurationPreset(value) {
+  if (!value) return;
+  const [days, hours] = value.split(':');
+  const d = document.getElementById('rb-duration-days');
+  const h = document.getElementById('rb-duration-hours');
+  if (d) d.value = days;
+  if (h) h.value = hours || '0';
+}
+
+function robrunDurationBody() {
+  return {
+    durationDays: Number(document.getElementById('rb-duration-days')?.value || 0),
+    durationHours: Number(document.getElementById('rb-duration-hours')?.value || 0),
+  };
+}
+
 async function robrunStartServer() {
   try {
-    await api('/api/robrun/server/start', { method: 'POST', body: JSON.stringify({}) });
+    await api('/api/robrun/server/start', { method: 'POST', body: JSON.stringify(robrunDurationBody()) });
     toast('تم بدء سيرفر Robrun', 'success');
     navigate('robrun');
   } catch (e) { toast(e.message, 'error'); }
@@ -2914,7 +2949,7 @@ async function robrunEndServer() {
 async function robrunRestartServer() {
   if (!(await confirmModal('إعادة تشغيل Robrun', 'سيتم إنهاء الجلسة الحالية (مع حفظ سجلها) وبدء دورة جديدة من الصفر لمدة 7 أيام. هل تريد المتابعة؟'))) return;
   try {
-    await api('/api/robrun/server/restart', { method: 'POST', body: JSON.stringify({}) });
+    await api('/api/robrun/server/restart', { method: 'POST', body: JSON.stringify(robrunDurationBody()) });
     toast('تم بدء دورة جديدة', 'success');
     navigate('robrun');
   } catch (e) { toast(e.message, 'error'); }
@@ -3576,18 +3611,161 @@ function robrunMoveSettlementArea(btn, direction) {
   else row.parentElement.insertBefore(sibling, row);
 }
 
+function robrunInfoPageRow(page) {
+  return `<div class="rb-subpanel" data-info-page data-id="${escapeHtml(page.id)}">
+    <div class="rb-subtitle">Info Page</div>
+    <div class="form-row"><label>Image URL</label><input data-info-image value="${escapeHtml(page.imageUrl || '')}" placeholder="https://..." maxlength="2000"></div>
+    <div class="form-row"><label>Title</label><input data-info-title value="${escapeHtml(page.title || '')}" maxlength="256"></div>
+    <div class="form-row"><label>Description</label><textarea data-info-desc rows="2" maxlength="3000">${escapeHtml(page.description || '')}</textarea></div>
+    <div class="form-row"><label>Emoji</label><input data-info-emoji value="${escapeHtml(page.emoji || '')}" maxlength="100"></div>
+    <div class="form-row">
+      <label>Upload Image (≤ 4MB)</label>
+      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onchange="robrunUploadInfoImage(this, '${escapeHtml(page.id)}')">
+      <div data-info-preview="${escapeHtml(page.id)}">${robrunInfoImagePreviewHtml(page.id)}</div>
+    </div>
+    <div class="btn-row" style="margin:0">
+      <button class="btn-secondary" type="button" onclick="robrunMoveInfoPage(this,-1)">⬆️</button>
+      <button class="btn-secondary" type="button" onclick="robrunMoveInfoPage(this,1)">⬇️</button>
+      <button class="btn-danger-ghost" type="button" onclick="this.closest('[data-info-page]').remove()">🗑️ حذف</button>
+    </div>
+  </div>`;
+}
+function robrunInfoImagePreviewHtml(pageId) {
+  if (!robrunInfoImagePages.has(pageId)) return '<span class="hint">لا توجد صورة مرفوعة — يمكن استخدام Image URL أعلاه.</span>';
+  return `<div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+    <img src="/api/robrun/info-image/${encodeURIComponent(pageId)}?t=${Date.now()}" alt="info" style="max-width:160px;max-height:90px;border-radius:6px">
+    <button class="btn-danger-ghost" type="button" onclick="robrunRemoveInfoImage('${escapeHtml(pageId)}')">🗑️ إزالة الصورة</button>
+  </div>`;
+}
+function robrunUpdateInfoImagePreview(pageId) {
+  const el = document.querySelector(`[data-info-preview="${pageId}"]`);
+  if (el) el.innerHTML = robrunInfoImagePreviewHtml(pageId);
+}
+async function robrunUploadInfoImage(input, pageId) {
+  const file = input?.files && input.files[0];
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) { toast('حجم الصورة أكبر من 4MB', 'error'); return; }
+  try {
+    const res = await fetch(`/api/robrun/info-image/${encodeURIComponent(pageId)}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    robrunInfoImagePages.add(pageId);
+    robrunUpdateInfoImagePreview(pageId);
+    toast('تم رفع صورة Info', 'success');
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function robrunRemoveInfoImage(pageId) {
+  try {
+    await api(`/api/robrun/info-image/${encodeURIComponent(pageId)}`, { method: 'DELETE' });
+    robrunInfoImagePages.delete(pageId);
+    robrunUpdateInfoImagePreview(pageId);
+    toast('تمت إزالة صورة Info', 'success');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function robrunReadInfoPages() {
+  return [...document.querySelectorAll('#rb-info-pages [data-info-page]')].map((row, i) => ({
+    id: row.dataset.id || `page_${i + 1}`,
+    imageUrl: row.querySelector('[data-info-image]')?.value || '',
+    title: row.querySelector('[data-info-title]')?.value || `Info ${i + 1}`,
+    description: row.querySelector('[data-info-desc]')?.value || '',
+    emoji: row.querySelector('[data-info-emoji]')?.value || '',
+  }));
+}
+function robrunRenderInfoPages(pages) {
+  const box = document.getElementById('rb-info-pages');
+  if (box) box.innerHTML = (pages || []).slice(0, 10).map(robrunInfoPageRow).join('');
+}
+function robrunAddInfoPage() {
+  const pages = robrunReadInfoPages();
+  if (pages.length >= 10) { toast('الحد الأقصى 10 صور', 'error'); return; }
+  pages.push({ id: `page_${Date.now()}_${Math.floor(Math.random() * 1000)}`, imageUrl: '', title: `Info ${pages.length + 1}`, description: '', emoji: '' });
+  robrunRenderInfoPages(pages);
+}
+function robrunMoveInfoPage(btn, direction) {
+  const row = btn.closest('[data-info-page]');
+  if (!row) return;
+  const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+  if (!sibling) return;
+  if (direction < 0) row.parentElement.insertBefore(row, sibling);
+  else row.parentElement.insertBefore(sibling, row);
+}
+function robrunConflictLocationRow(loc) {
+  return `<div class="rb-settlement-row" data-conflict-loc data-id="${escapeHtml(loc.id)}">
+    <input data-conflict-name value="${escapeHtml(loc.name)}" placeholder="اسم الموقع" maxlength="120">
+    <button class="btn-secondary" type="button" onclick="robrunMoveConflictLocation(this,-1)">⬆️</button>
+    <button class="btn-secondary" type="button" onclick="robrunMoveConflictLocation(this,1)">⬇️</button>
+    <button class="btn-danger-ghost" type="button" onclick="this.closest('[data-conflict-loc]').remove()">🗑️</button>
+  </div>`;
+}
+function robrunReadConflictLocations() {
+  return [...document.querySelectorAll('#rb-conflict-locations [data-conflict-loc]')].map((row, i) => ({
+    id: row.dataset.id || `loc_${i + 1}`,
+    name: row.querySelector('[data-conflict-name]')?.value || `Location ${i + 1}`,
+  }));
+}
+function robrunRenderConflictLocations(locations) {
+  const box = document.getElementById('rb-conflict-locations');
+  if (box) box.innerHTML = (locations || []).map(robrunConflictLocationRow).join('');
+}
+function robrunAddConflictLocation() {
+  const locations = robrunReadConflictLocations();
+  locations.push({ id: `loc_${Date.now()}_${Math.floor(Math.random() * 1000)}`, name: `Location ${locations.length + 1}` });
+  robrunRenderConflictLocations(locations);
+}
+function robrunMoveConflictLocation(btn, direction) {
+  const row = btn.closest('[data-conflict-loc]');
+  if (!row) return;
+  const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+  if (!sibling) return;
+  if (direction < 0) row.parentElement.insertBefore(row, sibling);
+  else row.parentElement.insertBefore(sibling, row);
+}
+function robrunUtcInput(ms) {
+  if (!ms) return '';
+  return new Date(Number(ms)).toISOString().slice(0, 16);
+}
+function robrunParseUtcInput(value) {
+  if (!value) return 0;
+  const ms = Date.parse(`${value}:00Z`);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function robrunPreviewInfoGallery() {
+  const box = document.getElementById('rb-info-preview');
+  const pages = robrunReadInfoPages();
+  if (!box) return;
+  if (pages.length === 0) { box.innerHTML = '<div class="hint">لا توجد صفحات.</div>'; return; }
+  const p = pages[0];
+  box.innerHTML = `<div class="rb-container rb-accent-active">
+    ${p.imageUrl ? `<img class="rb-image" src="${escapeHtml(p.imageUrl)}" alt="info">` : ''}
+    <div class="rb-heading">${escapeHtml([p.emoji, p.title].filter(Boolean).join(' '))}</div>
+    <div class="rb-desc">${robrunMd(p.description)}</div>
+    <div class="rb-footer">1 / ${pages.length}</div>
+  </div>`;
+}
+
 async function pageRobrunFeatures() {
   robrunClearTimers();
   contentArea.innerHTML = '<div class="loader">جارٍ تحميل ميزات Robrun...</div>';
-  const [featuresData, clanData, helpData] = await Promise.all([
+  const [featuresData, clanData, helpData, voiceData, settlementData] = await Promise.all([
     api('/api/robrun/features'),
     api('/api/robrun/clan-requests').catch(() => ({ requests: [] })),
     api('/api/robrun/help-requests').catch(() => ({ requests: [] })),
+    api('/api/robrun/voice-invites').catch(() => ({ invites: [] })),
+    api('/api/robrun/settlement').catch(() => ({ sessionId: null, settlement: null })),
   ]);
   const f = featuresData.features;
   const sc = featuresData.sessionChannels;
+  robrunInfoImagePages = new Set(featuresData.infoImagePages || []);
   const clanRequests = clanData.requests || [];
   const helpRequests = helpData.requests || [];
+  const voiceInvites = voiceData.invites || [];
 
   contentArea.innerHTML = `
     <div class="panel">
@@ -3599,6 +3777,12 @@ async function pageRobrunFeatures() {
         </div>
       </div>
       <div class="panel-desc">كل الميزات اختيارية وتُحدَّث في نفس لوحة Discord الواحدة. الحقول الفارغة تعني استخدام الافتراضي.</div>
+      <div class="btn-row">
+        <button class="btn-secondary" onclick="navigate('robrun-customize')">🖼️ Image / Text Manager</button>
+        <button class="btn-secondary" onclick="navigate('texts')">📝 Text Customizer</button>
+        <button class="btn-secondary" onclick="navigate('emojis')">🔣 Emoji Customizer</button>
+        <button class="btn-secondary" onclick="navigate('robrun-wipe')">🧹 Wipe Manager</button>
+      </div>
     </div>
 
     ${sc ? `<div class="panel">
@@ -3611,25 +3795,22 @@ async function pageRobrunFeatures() {
     </div>` : ''}
 
     <div class="panel">
-      <div class="panel-header"><div class="panel-title">📁 Auto Channels</div></div>
-      <div class="form-grid">
-        <div class="rb-check-row">${rbCheck('rb-f-ac-enabled', 'تفعيل القنوات التلقائية', f.autoChannels.enabled)} ${rbCheck('rb-f-ac-text', 'Text Channel', f.autoChannels.textEnabled)} ${rbCheck('rb-f-ac-forum', 'Forum Channel', f.autoChannels.forumEnabled)}</div>
-        ${rbText('rb-f-ac-text-name', 'اسم قناة Text (يدعم {session_id} و{code})', f.autoChannels.textChannelName, { max: 100 })}
-        ${rbText('rb-f-ac-forum-name', 'اسم قناة Forum', f.autoChannels.forumChannelName, { max: 100 })}
-        ${rbText('rb-f-ac-post-name', 'اسم منشور كل جلسة', f.autoChannels.forumPostName, { max: 100 })}
-        <div class="form-row"><label>فئة قناة Text</label><select id="rb-f-ac-text-cat">${rbCategoryOptions(f.autoChannels.textCategoryId)}</select></div>
-        <div class="form-row"><label>فئة قناة Forum</label><select id="rb-f-ac-forum-cat">${rbCategoryOptions(f.autoChannels.forumCategoryId)}</select></div>
-        <div class="form-row"><label>Forum Channel موجود (اختياري)</label><select id="rb-f-ac-forum-ch">${rbChannelOptions(f.autoChannels.forumChannelId, [15], '— إنشاء/استخدام تلقائي —')}</select></div>
-        <div class="rb-check-row">${rbCheck('rb-f-ac-reuse', 'إعادة استخدام قناة Text وتنظيفها', f.autoChannels.reuseTextChannel)} ${rbCheck('rb-f-ac-purge', 'حذف الرسائل عند بدء جلسة', f.autoChannels.purgeOnStart)} ${rbCheck('rb-f-ac-lock', 'قفل القناة عند الانتهاء', f.autoChannels.lockOnEnd)}</div>
-      </div>
-    </div>
-
-    <div class="panel">
       <div class="panel-header"><div class="panel-title">🎙️ Auto Join (Voice)</div></div>
       <div class="form-grid">
         <div class="rb-check-row">${rbCheck('rb-f-aj-enabled', 'تفعيل التسجيل التلقائي من الصوت', f.autoJoin.enabled)} ${rbCheck('rb-f-aj-remove', 'إزالة اللاعب عند مغادرة القناة', f.autoJoin.removeOnLeave)} ${rbCheck('rb-f-aj-remove-role', 'إزالة الرتبة عند الإزالة', f.autoJoin.removeRoleOnLeave)}</div>
         <div class="form-row"><label>Voice Channels المحددة (Ctrl للاختيار المتعدد)</label><select id="rb-f-aj-voices" multiple size="6">${rbMultiChannelOptions(f.autoJoin.voiceChannelIds, [2])}</select></div>
-        <div class="form-row"><label>الرتبة الممنوحة تلقائيًا</label><select id="rb-f-aj-role">${rbRoleOptions(f.autoJoin.roleId)}</select></div>
+        <div class="form-row"><label>الرتبة الممنوحة بعد الموافقة</label><select id="rb-f-aj-role">${rbRoleOptions(f.autoJoin.roleId)}</select></div>
+        ${rbText('rb-f-aj-title', 'عنوان رسالة التحقق', f.autoJoin.title, { max: 256 })}
+        ${rbArea('rb-f-aj-text', 'نص رسالة التحقق', f.autoJoin.text, { max: 2000 })}
+        ${rbText('rb-f-aj-code-label', 'نص Server Code', f.autoJoin.serverCodeLabel, { max: 80 })}
+        ${rbText('rb-f-aj-yes', 'نص زر الموافقة', f.autoJoin.yesLabel, { max: 80 })}
+        ${rbText('rb-f-aj-no', 'نص زر الرفض', f.autoJoin.noLabel, { max: 80 })}
+        ${rbText('rb-f-aj-yes-emoji', 'إيموجي الموافقة', f.autoJoin.yesEmoji, { max: 100 })}
+        ${rbText('rb-f-aj-no-emoji', 'إيموجي الرفض', f.autoJoin.noEmoji, { max: 100 })}
+        ${rbText('rb-f-aj-success', 'نص نجاح التسجيل', f.autoJoin.successText, { max: 500 })}
+        ${rbText('rb-f-aj-reject', 'نص الرفض', f.autoJoin.rejectText, { max: 500 })}
+        ${rbText('rb-f-aj-dm-failed', 'نص فشل إرسال DM', f.autoJoin.dmFailedText, { max: 500 })}
+        ${rbText('rb-f-aj-no-session', 'نص عدم وجود جلسة', f.autoJoin.noSessionText, { max: 500 })}
       </div>
     </div>
 
@@ -3645,15 +3826,23 @@ async function pageRobrunFeatures() {
     </div>
 
     <div class="panel">
-      <div class="panel-header"><div class="panel-title">ℹ️ Info Button</div></div>
+      <div class="panel-header"><div class="panel-title">ℹ️ Info Gallery (حتى 10 صور)</div></div>
       <div class="form-grid">
         <div class="rb-check-row">${rbCheck('rb-f-info-enabled', 'تفعيل زر Info', f.info.enabled)}</div>
         ${rbText('rb-f-info-label', 'نص الزر', f.info.buttonLabel, { max: 80 })}
-        ${rbText('rb-f-info-title', 'العنوان', f.info.title, { max: 256 })}
-        ${rbArea('rb-f-info-text', 'النص', f.info.text, { max: 3900, rows: 3 })}
-        ${rbText('rb-f-info-emoji', 'الإيموجي', f.info.emoji, { max: 100 })}
-        ${rbText('rb-f-info-image', 'رابط الصورة', f.info.imageUrl, { max: 2000, placeholder: 'https://...' })}
+        ${rbText('rb-f-info-emoji', 'إيموجي الزر', f.info.emoji, { max: 100 })}
         ${rbText('rb-f-info-color', 'لون التمييز (Hex)', f.info.accentColor, { max: 7, placeholder: '#5865f2' })}
+        ${rbText('rb-f-info-prev-emoji', 'إيموجي زر Previous', f.info.prevEmoji, { max: 100 })}
+        ${rbText('rb-f-info-next-emoji', 'إيموجي زر Next', f.info.nextEmoji, { max: 100 })}
+        <div class="form-row">
+          <label>صور Info والنصوص المرتبطة بها</label>
+          <div id="rb-info-pages" class="rb-settlement-list"></div>
+          <div class="btn-row">
+            <button class="btn-secondary" type="button" onclick="robrunAddInfoPage()">➕ إضافة صورة</button>
+            <button class="btn-secondary" type="button" onclick="robrunPreviewInfoGallery()">👁️ معاينة</button>
+          </div>
+          <div id="rb-info-preview" class="rb-preview" style="margin-top:10px"></div>
+        </div>
       </div>
     </div>
 
@@ -3663,6 +3852,14 @@ async function pageRobrunFeatures() {
         <div class="rb-check-row">${rbCheck('rb-f-help-enabled', 'تفعيل زر Help', f.help.enabled)} ${rbCheck('rb-f-help-mention-players', 'منشن كل اللاعبين', f.help.mentionPlayers)}</div>
         ${rbText('rb-f-help-label', 'نص الزر', f.help.buttonLabel, { max: 80 })}
         ${rbText('rb-f-help-emoji', 'إيموجي الزر', f.help.buttonEmoji, { max: 100 })}
+        ${rbText('rb-f-help-title-emoji', 'إيموجي عنوان نافذة Help', f.help.titleEmoji, { max: 100 })}
+        ${rbText('rb-f-help-title', 'عنوان نافذة Help', f.help.title, { max: 256 })}
+        ${rbArea('rb-f-help-description', 'وصف نافذة Help', f.help.description, { max: 2000 })}
+        ${rbText('rb-f-help-select-placeholder', 'Placeholder قائمة الاختيار', f.help.selectPlaceholder, { max: 150 })}
+        ${rbText('rb-f-help-type-label', 'نص Type', f.help.typeLabel, { max: 80 })}
+        ${rbText('rb-f-help-from-label', 'نص From', f.help.fromLabel, { max: 80 })}
+        ${rbText('rb-f-help-details-heading', 'عنوان Details', f.help.detailsHeading, { max: 80 })}
+        ${rbText('rb-f-help-footer', 'Footer ({date} و{time})', f.help.footerText, { max: 200 })}
         <div class="form-row"><label>قناة استقبال الطلبات</label><select id="rb-f-help-channel">${rbChannelOptions(f.help.channelId, [0, 5], '— قناة اللوحة —')}</select></div>
         <div class="form-row"><label>رتبة المنشن (بدل منشن اللاعبين)</label><select id="rb-f-help-role">${rbRoleOptions(f.help.mentionRoleId)}</select></div>
         ${rbText('rb-f-help-cooldown', 'Cooldown بالثواني', f.help.cooldownSeconds, { type: 'number' })}
@@ -3687,11 +3884,22 @@ async function pageRobrunFeatures() {
       <div class="form-grid">
         <div class="rb-check-row">${rbCheck('rb-f-set-enabled', 'إظهار Settlement في اللوحة', f.settlement.enabled)}</div>
         ${rbText('rb-f-set-title', 'العنوان', f.settlement.title, { max: 100 })}
-        ${rbText('rb-f-set-level', 'المستوى', f.settlement.level, { max: 50 })}
+        ${rbText('rb-f-set-emoji', 'الإيموجي (Unicode أو Custom)', f.settlement.emoji, { max: 100 })}
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header"><div class="panel-title">🏘️ Settlement Data — الجلسة</div></div>
+      <div class="panel-desc">${settlementData.sessionId ? `تُعدَّل بيانات الجلسة النشطة #${settlementData.sessionId}. تُصفَّر عند انتهاء الجلسة وتبقى محفوظة في السجل.` : 'لا توجد جلسة نشطة. ابدأ سيرفرًا أولًا لتعديل Settlement الخاص به.'}</div>
+      <div class="form-grid">
+        ${rbText('rb-f-set-level', 'مستوى Settlement', settlementData.settlement?.level || '', { max: 50 })}
         <div class="form-row">
           <label>المناطق (الترتيب من أعلى لأسفل)</label>
           <div id="rb-settlement-areas" class="rb-settlement-list"></div>
-          <div class="btn-row"><button class="btn-secondary" type="button" onclick="robrunAddSettlementArea()">➕ إضافة منطقة</button></div>
+          <div class="btn-row">
+            <button class="btn-secondary" type="button" onclick="robrunAddSettlementArea()">➕ إضافة منطقة</button>
+            <button class="btn-primary" type="button" onclick="robrunSaveSettlement(this)" ${settlementData.sessionId ? '' : 'disabled'}>💾 حفظ Settlement وتحديث اللوحة</button>
+          </div>
         </div>
       </div>
     </div>
@@ -3713,7 +3921,25 @@ async function pageRobrunFeatures() {
         ${rbText('rb-f-clan-already', 'نص الطلب المكرر', f.clan.alreadyText, { max: 500 })}
         ${rbText('rb-f-clan-confirm-label', 'نص زر التأكيد', f.clan.confirmLabel, { max: 80 })}
         ${rbText('rb-f-clan-confirm-emoji', 'إيموجي التأكيد', f.clan.confirmEmoji, { max: 100 })}
+        <div class="rb-subtitle">رسالة DM عند تأكيد الدعوة</div>
+        ${rbText('rb-f-clan-dm-title', 'عنوان DM', f.clan.dmTitle, { max: 256 })}
+        ${rbArea('rb-f-clan-dm-text', 'نص DM', f.clan.dmText, { max: 2000 })}
+        ${rbText('rb-f-clan-dm-confirm', 'نص التأكيد', f.clan.dmConfirmText, { max: 500 })}
+        ${rbText('rb-f-clan-dm-player-label', 'نص Game Player ID', f.clan.dmPlayerIdText, { max: 80 })}
+        ${rbText('rb-f-clan-dm-emoji', 'إيموجي DM', f.clan.dmEmoji, { max: 100 })}
+        ${rbText('rb-f-clan-dm-image', 'صورة DM', f.clan.dmImageUrl, { max: 2000 })}
+        ${rbText('rb-f-clan-dm-footer', 'Footer DM', f.clan.dmFooter, { max: 200 })}
+        ${rbText('rb-f-clan-dm-color', 'Accent Color DM (Hex)', f.clan.dmAccentColor, { max: 7 })}
+        ${rbText('rb-f-clan-dm-success', 'نص نجاح إرسال DM', f.clan.dmSuccessText, { max: 500 })}
+        ${rbText('rb-f-clan-dm-failure', 'نص فشل إرسال DM', f.clan.dmFailureText, { max: 500 })}
       </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header"><div class="panel-title">🎙️ Voice Verification Requests</div></div>
+      ${voiceInvites.length === 0 ? '<div class="empty">لا توجد طلبات تحقق صوتي.</div>' : `<table class="table"><thead><tr><th>#</th><th>العضو</th><th>الجلسة</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
+        ${voiceInvites.map((v) => `<tr><td>${v.id}</td><td><code>${v.user_id}</code></td><td>#${v.session_id}</td><td><span class="badge ${v.status === 'accepted' ? 'success' : v.status === 'pending' ? 'warn' : 'muted'}">${escapeHtml(v.status)}</span></td><td>${formatDate(v.created_at)}</td></tr>`).join('')}
+      </tbody></table>`}
     </div>
 
     <div class="panel">
@@ -3730,7 +3956,28 @@ async function pageRobrunFeatures() {
       </tbody></table>`}
     </div>`;
 
-  robrunRenderSettlementAreas(f.settlement.areas);
+  robrunRenderSettlementAreas(settlementData.settlement?.areas || []);
+  robrunRenderInfoPages(f.info.pages || []);
+}
+
+async function robrunSaveSettlement(btn) {
+  const orig = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الحفظ...'; }
+  try {
+    const res = await api('/api/robrun/settlement', {
+      method: 'PUT',
+      body: JSON.stringify({
+        level: rbVal('rb-f-set-level'),
+        areas: robrunReadSettlementAreas(),
+      }),
+    });
+    toast(res.panelError ? `تم الحفظ، لكن تحديث اللوحة فشل: ${res.panelError}` : 'تم حفظ Settlement وتحديث اللوحة', res.panelError ? 'error' : 'success');
+    navigate('robrun-features');
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
 }
 
 async function robrunSaveFeatures(btn) {
@@ -3738,26 +3985,23 @@ async function robrunSaveFeatures(btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الحفظ...'; }
   try {
     const features = {
-      autoChannels: {
-        enabled: rbChk('rb-f-ac-enabled'),
-        textEnabled: rbChk('rb-f-ac-text'),
-        forumEnabled: rbChk('rb-f-ac-forum'),
-        textChannelName: rbVal('rb-f-ac-text-name'),
-        forumChannelName: rbVal('rb-f-ac-forum-name'),
-        forumPostName: rbVal('rb-f-ac-post-name'),
-        textCategoryId: rbVal('rb-f-ac-text-cat'),
-        forumCategoryId: rbVal('rb-f-ac-forum-cat'),
-        forumChannelId: rbVal('rb-f-ac-forum-ch'),
-        reuseTextChannel: rbChk('rb-f-ac-reuse'),
-        purgeOnStart: rbChk('rb-f-ac-purge'),
-        lockOnEnd: rbChk('rb-f-ac-lock'),
-      },
       autoJoin: {
         enabled: rbChk('rb-f-aj-enabled'),
         voiceChannelIds: rbMulti('rb-f-aj-voices'),
         roleId: rbVal('rb-f-aj-role'),
         removeOnLeave: rbChk('rb-f-aj-remove'),
         removeRoleOnLeave: rbChk('rb-f-aj-remove-role'),
+        title: rbVal('rb-f-aj-title'),
+        text: rbVal('rb-f-aj-text'),
+        serverCodeLabel: rbVal('rb-f-aj-code-label'),
+        yesLabel: rbVal('rb-f-aj-yes'),
+        noLabel: rbVal('rb-f-aj-no'),
+        yesEmoji: rbVal('rb-f-aj-yes-emoji'),
+        noEmoji: rbVal('rb-f-aj-no-emoji'),
+        successText: rbVal('rb-f-aj-success'),
+        rejectText: rbVal('rb-f-aj-reject'),
+        dmFailedText: rbVal('rb-f-aj-dm-failed'),
+        noSessionText: rbVal('rb-f-aj-no-session'),
       },
       join: {
         confirmEnabled: rbChk('rb-f-join-confirm'),
@@ -3769,11 +4013,11 @@ async function robrunSaveFeatures(btn) {
       info: {
         enabled: rbChk('rb-f-info-enabled'),
         buttonLabel: rbVal('rb-f-info-label'),
-        title: rbVal('rb-f-info-title'),
-        text: rbVal('rb-f-info-text'),
         emoji: rbVal('rb-f-info-emoji'),
-        imageUrl: rbVal('rb-f-info-image'),
         accentColor: rbVal('rb-f-info-color'),
+        prevEmoji: rbVal('rb-f-info-prev-emoji'),
+        nextEmoji: rbVal('rb-f-info-next-emoji'),
+        pages: robrunReadInfoPages(),
       },
       help: {
         enabled: rbChk('rb-f-help-enabled'),
@@ -3785,6 +4029,14 @@ async function robrunSaveFeatures(btn) {
         cooldownSeconds: Number(rbVal('rb-f-help-cooldown')) || 0,
         imageUrl: rbVal('rb-f-help-image'),
         accentColor: rbVal('rb-f-help-color'),
+        titleEmoji: rbVal('rb-f-help-title-emoji'),
+        title: rbVal('rb-f-help-title'),
+        description: rbVal('rb-f-help-description'),
+        selectPlaceholder: rbVal('rb-f-help-select-placeholder'),
+        typeLabel: rbVal('rb-f-help-type-label'),
+        fromLabel: rbVal('rb-f-help-from-label'),
+        detailsHeading: rbVal('rb-f-help-details-heading'),
+        footerText: rbVal('rb-f-help-footer'),
         detailsLabel: rbVal('rb-f-help-details-label'),
         successText: rbVal('rb-f-help-success'),
         failureText: rbVal('rb-f-help-failure'),
@@ -3798,8 +4050,7 @@ async function robrunSaveFeatures(btn) {
       settlement: {
         enabled: rbChk('rb-f-set-enabled'),
         title: rbVal('rb-f-set-title'),
-        level: rbVal('rb-f-set-level'),
-        areas: robrunReadSettlementAreas(),
+        emoji: rbVal('rb-f-set-emoji'),
       },
       clan: {
         enabled: rbChk('rb-f-clan-enabled'),
@@ -3817,6 +4068,16 @@ async function robrunSaveFeatures(btn) {
         alreadyText: rbVal('rb-f-clan-already'),
         confirmLabel: rbVal('rb-f-clan-confirm-label'),
         confirmEmoji: rbVal('rb-f-clan-confirm-emoji'),
+        dmTitle: rbVal('rb-f-clan-dm-title'),
+        dmText: rbVal('rb-f-clan-dm-text'),
+        dmConfirmText: rbVal('rb-f-clan-dm-confirm'),
+        dmPlayerIdText: rbVal('rb-f-clan-dm-player-label'),
+        dmEmoji: rbVal('rb-f-clan-dm-emoji'),
+        dmImageUrl: rbVal('rb-f-clan-dm-image'),
+        dmFooter: rbVal('rb-f-clan-dm-footer'),
+        dmAccentColor: rbVal('rb-f-clan-dm-color'),
+        dmSuccessText: rbVal('rb-f-clan-dm-success'),
+        dmFailureText: rbVal('rb-f-clan-dm-failure'),
       },
     };
     const res = await api('/api/robrun/features', { method: 'PUT', body: JSON.stringify({ features }) });
@@ -3828,7 +4089,6 @@ async function robrunSaveFeatures(btn) {
     if (btn) { btn.disabled = false; btn.textContent = orig; }
   }
 }
-
 // ------------------------------------------------------------
 // Robrun Announcements
 // ------------------------------------------------------------
@@ -3850,44 +4110,76 @@ function robrunAnnouncementPreview() {
 async function pageRobrunAnnouncements() {
   robrunClearTimers();
   contentArea.innerHTML = '<div class="loader">جارٍ تحميل الإعلانات...</div>';
-  const data = await api('/api/robrun/announcements');
+  const [data, featuresData] = await Promise.all([
+    api('/api/robrun/announcements'),
+    api('/api/robrun/features'),
+  ]);
   const list = data.announcements || [];
+  robrunAnnouncementRows = list;
+  robrunAnnouncementEditing = null;
+  const f = featuresData.features;
+  const activeId = f.announcements?.activeId ?? null;
   contentArea.innerHTML = `
     <div class="panel">
       <div class="panel-header">
         <div class="panel-title">📣 Robrun Announcements</div>
         <div class="btn-row" style="margin:0"><button class="btn-secondary" onclick="navigate('robrun-announcements')">🔄 تحديث</button></div>
       </div>
-      <div class="panel-desc">إعلانات مستقلة تمامًا عن لوحة ROB RUN. لا تُنشئ لوحة تحكم إضافية في Discord.</div>
+      <div class="panel-desc">تظهر الإعلانات داخل رسالة ROB RUN نفسها في الأسفل — لا تُرسل رسالة Discord مستقلة ولا لوحة إضافية.</div>
       <div class="form-grid">
         ${rbText('rb-ann-title', 'عنوان الإعلان', '', { max: 256 })}
         ${rbArea('rb-ann-content', 'محتوى الإعلان', '', { max: 3900, rows: 4 })}
         ${rbText('rb-ann-emoji', 'إيموجي', '', { max: 100 })}
         ${rbText('rb-ann-image', 'رابط صورة', '', { max: 2000, placeholder: 'https://...' })}
-        <div class="form-row"><label>القناة المستهدفة</label><select id="rb-ann-channel">${rbChannelOptions('', [0, 5], '— اختر قناة —')}</select></div>
-        <div class="form-row"><label>المنشن (نص حر أو أضف رتبة)</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <input id="rb-ann-mention" style="flex:1;min-width:220px" placeholder="<@&ROLE_ID> أو <@USER_ID>">
-            <select id="rb-ann-mention-role" style="min-width:180px">${rbRoleOptions('', '— رتبة للمنشن —')}</select>
-            <button class="btn-secondary" type="button" onclick="robrunInsertAnnouncementMention()">➕ إضافة</button>
-          </div>
-        </div>
         <div class="form-row"><label>معاينة</label><div id="rb-ann-preview" class="rb-preview"></div></div>
       </div>
       <div class="btn-row">
         <button class="btn-primary" onclick="robrunCreateAnnouncement(false, this)">💾 حفظ كمسودة</button>
-        <button class="btn-primary" onclick="robrunCreateAnnouncement(true, this)">📤 إرسال الآن</button>
+        <button class="btn-primary" onclick="robrunCreateAnnouncement(true, this)">🖥️ إظهار في اللوحة</button>
+        <button class="btn-secondary" onclick="robrunCancelAnnouncementEdit()">✖️ إلغاء التعديل</button>
       </div>
+      <div id="rb-ann-edit-note" class="hint"></div>
     </div>
 
     <div class="panel">
       <div class="panel-header"><div class="panel-title">🗂️ الإعلانات المحفوظة</div></div>
-      ${list.length === 0 ? '<div class="empty">لا توجد إعلانات بعد.</div>' : `<table class="table"><thead><tr><th>#</th><th>العنوان</th><th>القناة</th><th>الحالة</th><th>التاريخ</th><th></th></tr></thead><tbody>
-        ${list.map((a) => `<tr><td>${a.id}</td><td>${escapeHtml((a.emoji ? a.emoji + ' ' : '') + (a.title || '—'))}</td><td>${a.channel_id ? escapeHtml(channelName(a.channel_id)) : '—'}</td><td><span class="badge ${a.sent_at ? 'success' : 'muted'}">${a.sent_at ? 'Sent' : 'Draft'}</span></td><td>${formatDate(a.created_at)}</td><td style="white-space:nowrap">
-          ${a.sent_at ? '' : `<button class="btn-primary" style="padding:5px 10px;font-size:12px" onclick="robrunSendAnnouncement(${a.id})">📤 إرسال</button>`}
+      ${list.length === 0 ? '<div class="empty">لا توجد إعلانات بعد.</div>' : `<table class="table"><thead><tr><th>#</th><th>العنوان</th><th>الحالة</th><th>التاريخ</th><th></th></tr></thead><tbody>
+        ${list.map((a) => `<tr><td>${a.id}</td><td>${escapeHtml((a.emoji ? a.emoji + ' ' : '') + (a.title || '—'))}</td><td><span class="badge ${activeId === a.id ? 'success' : 'muted'}">${activeId === a.id ? 'ظاهر في اللوحة' : 'غير مفعّل'}</span></td><td>${formatDate(a.created_at)}</td><td style="white-space:nowrap">
+          <button class="btn-primary" style="padding:5px 10px;font-size:12px" onclick="robrunSendAnnouncement(${a.id})">🖥️ عرض في اللوحة</button>
+          <button class="btn-secondary" style="padding:5px 10px;font-size:12px" onclick="robrunEditAnnouncement(${a.id})">✏️ تعديل</button>
           <button class="btn-danger-ghost" style="padding:5px 10px;font-size:12px" onclick="robrunDeleteAnnouncement(${a.id})">🗑️</button>
         </td></tr>`).join('')}
       </tbody></table>`}
+    </div>
+
+    <div class="panel">
+      <div class="panel-header"><div class="panel-title">⚔️ Conflict</div></div>
+      <div class="form-grid">
+        <div class="rb-check-row">${rbCheck('rb-f-conflict-enabled', 'إظهار Conflict في اللوحة', f.conflict.enabled)}</div>
+        ${rbText('rb-f-conflict-title', 'عنوان Conflict', f.conflict.title, { max: 100 })}
+        ${rbText('rb-f-conflict-emoji', 'إيموجي Conflict', f.conflict.emoji, { max: 100 })}
+        ${rbText('rb-f-conflict-location-label', 'اسم حقل Location', f.conflict.locationLabel, { max: 80 })}
+        ${rbText('rb-f-conflict-time-label', 'اسم حقل Time', f.conflict.timeLabel, { max: 80 })}
+        ${rbText('rb-f-conflict-income-label', 'اسم حقل الدخل', f.conflict.incomeLabel, { max: 80 })}
+        ${rbText('rb-f-conflict-leader-label', 'اسم حقل رسالة القائد', f.conflict.leaderLabel, { max: 80 })}
+        <div class="form-row">
+          <label>المواقع</label>
+          <div id="rb-conflict-locations" class="rb-settlement-list"></div>
+          <div class="btn-row"><button class="btn-secondary" type="button" onclick="robrunAddConflictLocation()">➕ إضافة موقع</button></div>
+        </div>
+        <div class="form-row"><label>الموقع المختار</label><select id="rb-f-conflict-location">${(f.conflict.locations || []).map((l) => `<option value="${l.id}" ${l.id === f.conflict.selectedLocationId ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}</select></div>
+        <div class="form-row"><label>وقت الحدث (UTC)</label><input id="rb-f-conflict-time" type="datetime-local" value="${robrunUtcInput(f.conflict.time)}"><span class="hint">يُحوَّل إلى Discord Timestamp تلقائيًا.</span></div>
+        <div class="form-row"><label>تنسيق العرض الأول</label><select id="rb-f-conflict-time-format">
+          ${[['F','Full date/time'],['f','Short date/time'],['D','Long date'],['d','Short date'],['T','Long time'],['t','Short time'],['R','Relative']].map(([v,l]) => `<option value="${v}" ${f.conflict.timeFormat === v ? 'selected' : ''}>${v} — ${l}</option>`).join('')}
+        </select></div>
+        <div class="form-row"><label>Clan Income Per Hour</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="rb-f-conflict-income" type="number" step="0.01" min="0" value="${Number(f.conflict.income) || 0}" style="flex:1;min-width:160px"><input id="rb-f-conflict-currency" value="${escapeHtml(f.conflict.currency)}" placeholder="عملة / وحدة" maxlength="40" style="width:150px"></div></div>
+        ${rbArea('rb-f-conflict-leader-message', 'Clan Leader Message', f.conflict.leaderMessage, { max: 1500, rows: 3 })}
+        ${rbText('rb-f-conflict-logo', 'Conflict Logo (Thumbnail)', f.conflict.logoUrl, { max: 2000 })}
+        ${rbText('rb-f-conflict-image', 'صورة Conflict الرئيسية', f.conflict.imageUrl, { max: 2000 })}
+        ${rbText('rb-f-conflict-color', 'Accent Color', f.conflict.accentColor, { max: 7 })}
+        ${rbText('rb-f-conflict-footer', 'Footer', f.conflict.footerText, { max: 200 })}
+      </div>
+      <div class="btn-row"><button class="btn-primary" onclick="robrunSaveConflict(this)">💾 حفظ Conflict وتحديث اللوحة</button></div>
     </div>`;
 
   ['rb-ann-title', 'rb-ann-content', 'rb-ann-emoji', 'rb-ann-image'].forEach((id) => {
@@ -3895,13 +4187,41 @@ async function pageRobrunAnnouncements() {
     if (el) el.addEventListener('input', robrunAnnouncementPreview);
   });
   robrunAnnouncementPreview();
+  robrunRenderConflictLocations(f.conflict.locations || []);
 }
 
-function robrunInsertAnnouncementMention() {
-  const role = rbVal('rb-ann-mention-role');
-  const input = document.getElementById('rb-ann-mention');
-  if (!role || !input) return;
-  input.value = `${input.value} <@&${role}>`.trim();
+async function robrunSaveConflict(btn) {
+  const orig = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الحفظ...'; }
+  try {
+    const conflict = {
+      enabled: rbChk('rb-f-conflict-enabled'),
+      title: rbVal('rb-f-conflict-title'),
+      emoji: rbVal('rb-f-conflict-emoji'),
+      locationLabel: rbVal('rb-f-conflict-location-label'),
+      timeLabel: rbVal('rb-f-conflict-time-label'),
+      incomeLabel: rbVal('rb-f-conflict-income-label'),
+      leaderLabel: rbVal('rb-f-conflict-leader-label'),
+      locations: robrunReadConflictLocations(),
+      selectedLocationId: rbVal('rb-f-conflict-location'),
+      time: robrunParseUtcInput(rbVal('rb-f-conflict-time')),
+      timeFormat: rbVal('rb-f-conflict-time-format'),
+      income: Number(rbVal('rb-f-conflict-income')) || 0,
+      currency: rbVal('rb-f-conflict-currency'),
+      leaderMessage: rbVal('rb-f-conflict-leader-message'),
+      logoUrl: rbVal('rb-f-conflict-logo'),
+      imageUrl: rbVal('rb-f-conflict-image'),
+      accentColor: rbVal('rb-f-conflict-color'),
+      footerText: rbVal('rb-f-conflict-footer'),
+    };
+    const res = await api('/api/robrun/features', { method: 'PUT', body: JSON.stringify({ features: { conflict } }) });
+    toast(res.panelError ? `تم الحفظ، لكن تحديث اللوحة فشل: ${res.panelError}` : 'تم حفظ Conflict وتحديث اللوحة', res.panelError ? 'error' : 'success');
+    navigate('robrun-announcements');
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
 }
 
 async function robrunCreateAnnouncement(sendNow, btn) {
@@ -3913,18 +4233,18 @@ async function robrunCreateAnnouncement(sendNow, btn) {
       content: rbVal('rb-ann-content'),
       emoji: rbVal('rb-ann-emoji'),
       imageUrl: rbVal('rb-ann-image'),
-      channelId: rbVal('rb-ann-channel'),
-      mention: rbVal('rb-ann-mention'),
+      activate: !!sendNow,
     };
     if (!body.title.trim() && !body.content.trim()) { toast('اكتب عنوانًا أو محتوى أولًا', 'error'); return; }
-    if (sendNow && !body.channelId) { toast('اختر قناة الإعلان أولًا', 'error'); return; }
-    const created = await api('/api/robrun/announcements', { method: 'POST', body: JSON.stringify(body) });
-    if (sendNow) {
-      await api(`/api/robrun/announcements/${created.announcement.id}/send`, { method: 'POST', body: JSON.stringify({}) });
-      toast('تم إرسال الإعلان', 'success');
+    if (robrunAnnouncementEditing) {
+      await api(`/api/robrun/announcements/${robrunAnnouncementEditing}`, { method: 'PUT', body: JSON.stringify(body) });
+      if (sendNow) await api(`/api/robrun/announcements/${robrunAnnouncementEditing}/send`, { method: 'POST', body: JSON.stringify({}) });
+      toast('تم تعديل الإعلان', 'success');
     } else {
-      toast('تم حفظ الإعلان كمسودة', 'success');
+      await api('/api/robrun/announcements', { method: 'POST', body: JSON.stringify(body) });
+      toast(sendNow ? 'تم إظهار الإعلان في اللوحة' : 'تم حفظ الإعلان كمسودة', 'success');
     }
+    robrunAnnouncementEditing = null;
     navigate('robrun-announcements');
   } catch (e) {
     toast(e.message, 'error');
@@ -3933,21 +4253,159 @@ async function robrunCreateAnnouncement(sendNow, btn) {
   }
 }
 
+function robrunEditAnnouncement(id) {
+  const row = robrunAnnouncementRows.find((a) => a.id === id);
+  if (!row) return;
+  robrunAnnouncementEditing = id;
+  const set = (field, value) => { const el = document.getElementById(field); if (el) el.value = value || ''; };
+  set('rb-ann-title', row.title);
+  set('rb-ann-content', row.content);
+  set('rb-ann-emoji', row.emoji);
+  set('rb-ann-image', row.image_url);
+  const note = document.getElementById('rb-ann-edit-note');
+  if (note) note.textContent = `تعديل الإعلان #${id} — اضغط حفظ بعد الانتهاء.`;
+  robrunAnnouncementPreview();
+  document.getElementById('rb-ann-title')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function robrunCancelAnnouncementEdit() {
+  robrunAnnouncementEditing = null;
+  ['rb-ann-title', 'rb-ann-content', 'rb-ann-emoji', 'rb-ann-image'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const note = document.getElementById('rb-ann-edit-note');
+  if (note) note.textContent = '';
+  robrunAnnouncementPreview();
+}
+
 async function robrunSendAnnouncement(id) {
   try {
     await api(`/api/robrun/announcements/${id}/send`, { method: 'POST', body: JSON.stringify({}) });
-    toast('تم إرسال الإعلان', 'success');
+    toast('تم عرض الإعلان في اللوحة', 'success');
     navigate('robrun-announcements');
   } catch (e) { toast(e.message, 'error'); }
 }
 
 async function robrunDeleteAnnouncement(id) {
-  if (!(await confirmModal('حذف الإعلان', 'سيتم حذف الإعلان من السجل فقط، ولن تُحذف رسالة Discord المرسلة. هل تريد المتابعة؟'))) return;
+  if (!(await confirmModal('حذف الإعلان', 'سيتم حذف الإعلان من السجل وإزالته من اللوحة إن كان ظاهرًا. هل تريد المتابعة؟'))) return;
   try {
     await api(`/api/robrun/announcements/${id}`, { method: 'DELETE' });
     toast('تم حذف الإعلان', 'success');
     navigate('robrun-announcements');
   } catch (e) { toast(e.message, 'error'); }
+}
+
+// ------------------------------------------------------------
+// Robrun Wipe Manager
+// ------------------------------------------------------------
+async function pageRobrunWipe() {
+  robrunClearTimers();
+  contentArea.innerHTML = '<div class="loader">جارٍ تحميل Wipe Manager...</div>';
+  const data = await api('/api/robrun/wipe');
+  const c = data.config;
+  const logs = data.logs || [];
+  contentArea.innerHTML = `
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">🧹 Robrun Wipe Manager</div>
+        <div class="btn-row" style="margin:0"><button class="btn-secondary" onclick="navigate('robrun-wipe')">🔄 تحديث</button></div>
+      </div>
+      <div class="panel-desc">تنظيف محتوى القنوات المحددة فقط. لا تُحذف القنوات ولا صلاحياتها، ورسالة ROB RUN الرئيسية محمية. العمليات الحساسة تتطلب تأكيدًا صريحًا.</div>
+      <div class="form-grid">
+        <div class="rb-check-row">
+          ${rbCheck('rb-w-enabled', 'تفعيل Wipe Manager', c.enabled)}
+          ${rbCheck('rb-w-session-start', 'Wipe عند بدء جلسة', c.wipeOnSessionStart)}
+          ${rbCheck('rb-w-session-end', 'Wipe عند انتهاء جلسة', c.wipeOnSessionEnd)}
+          ${rbCheck('rb-w-protect', 'حماية رسالة ROB RUN', c.protectPanelMessage)}
+        </div>
+        <div class="form-row"><label>القنوات المحددة (Text / Forum)</label><select id="rb-w-channels" multiple size="8">${rbMultiChannelOptions(c.channelIds, [0, 5, 15])}</select></div>
+        ${rbText('rb-w-interval', 'كل كم يوم؟', c.intervalDays, { type: 'number' })}
+        <div class="form-row"><label>آخر Wipe / القادم</label><div class="hint">${c.lastWipeAt ? formatDate(c.lastWipeAt) : 'لم ينفذ بعد'} → ${c.nextWipeAt ? formatDate(c.nextWipeAt) : 'غير مجدول'}</div></div>
+        <div class="rb-subtitle">رسالة بدء Wipe الجديد</div>
+        <div class="rb-check-row">${rbCheck('rb-w-ann-enabled', 'إرسال الرسالة بعد نجاح Wipe', c.announcement.enabled)}</div>
+        <div class="form-row"><label>قناة الرسالة</label><select id="rb-w-ann-channel">${rbChannelOptions(c.announcement.channelId, [0, 5], '— بدون —')}</select></div>
+        ${rbText('rb-w-ann-title', 'العنوان', c.announcement.title, { max: 256 })}
+        ${rbArea('rb-w-ann-text', 'النص التحفيزي', c.announcement.text, { max: 3900, rows: 3 })}
+        ${rbText('rb-w-ann-emoji', 'الإيموجي', c.announcement.emoji, { max: 100 })}
+        ${rbText('rb-w-ann-image', 'الصورة', c.announcement.imageUrl, { max: 2000 })}
+        ${rbText('rb-w-ann-color', 'Accent Color', c.announcement.accentColor, { max: 7 })}
+        ${rbText('rb-w-ann-footer', 'Footer', c.announcement.footer, { max: 200 })}
+      </div>
+      <div class="btn-row">
+        <button class="btn-primary" onclick="robrunSaveWipe(this)">💾 حفظ الإعدادات</button>
+        <button class="btn-secondary" onclick="robrunPreviewWipe(this)">👁️ معاينة القنوات</button>
+        <button class="btn-danger" onclick="robrunRunWipe(this)">🧹 تنفيذ Wipe الآن</button>
+      </div>
+      <div id="rb-wipe-preview" style="margin-top:12px"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header"><div class="panel-title">📋 سجل عمليات Wipe</div></div>
+      ${logs.length === 0 ? '<div class="empty">لا توجد عمليات بعد.</div>' : `<table class="table"><thead><tr><th>#</th><th>السبب</th><th>القناة</th><th>النوع</th><th>محذوف</th><th>فاشل</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
+        ${logs.map((l) => `<tr><td>${l.id}</td><td>${escapeHtml(l.trigger)}</td><td><code>${escapeHtml(l.channel_id || '—')}</code></td><td>${escapeHtml(l.channel_type || '—')}</td><td>${l.deleted_count}</td><td>${l.failed_count}</td><td><span class="badge ${l.status === 'success' ? 'success' : l.status === 'partial' ? 'warn' : 'danger'}">${escapeHtml(l.status)}</span></td><td>${formatDate(l.created_at)}</td></tr>`).join('')}
+      </tbody></table>`}
+    </div>`;
+}
+
+function robrunWipeConfigFromForm() {
+  return {
+    enabled: rbChk('rb-w-enabled'),
+    channelIds: rbMulti('rb-w-channels'),
+    intervalDays: Number(rbVal('rb-w-interval')) || 7,
+    wipeOnSessionStart: rbChk('rb-w-session-start'),
+    wipeOnSessionEnd: rbChk('rb-w-session-end'),
+    protectPanelMessage: rbChk('rb-w-protect'),
+    announcement: {
+      enabled: rbChk('rb-w-ann-enabled'),
+      channelId: rbVal('rb-w-ann-channel'),
+      title: rbVal('rb-w-ann-title'),
+      text: rbVal('rb-w-ann-text'),
+      emoji: rbVal('rb-w-ann-emoji'),
+      imageUrl: rbVal('rb-w-ann-image'),
+      accentColor: rbVal('rb-w-ann-color'),
+      footer: rbVal('rb-w-ann-footer'),
+    },
+  };
+}
+
+async function robrunSaveWipe(btn) {
+  const orig = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الحفظ...'; }
+  try {
+    await api('/api/robrun/wipe', { method: 'PUT', body: JSON.stringify({ config: robrunWipeConfigFromForm() }) });
+    toast('تم حفظ إعدادات Wipe', 'success');
+    navigate('robrun-wipe');
+  } catch (e) { toast(e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
+}
+
+async function robrunPreviewWipe(btn) {
+  const box = document.getElementById('rb-wipe-preview');
+  if (box) box.innerHTML = '<div class="loader">جارٍ الفحص...</div>';
+  try {
+    const res = await api('/api/robrun/wipe/preview');
+    if (!box) return;
+    box.innerHTML = res.channels.length === 0
+      ? '<div class="hint">لا توجد قنوات محددة.</div>'
+      : `<table class="table"><thead><tr><th>القناة</th><th>ID</th><th>النوع</th><th>موجودة</th><th>متوقع حذفه</th><th>حماية اللوحة</th></tr></thead><tbody>
+          ${res.channels.map((ch) => `<tr><td>#${escapeHtml(ch.name)}</td><td><code>${escapeHtml(ch.id)}</code></td><td>${escapeHtml(ch.type)}</td><td>${ch.exists ? '✅' : '❌'}</td><td>${escapeHtml(ch.expected || '—')}</td><td>${ch.protectedPanel ? '🛡️' : '—'}</td></tr>`).join('')}
+        </tbody></table>`;
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="panel-desc" style="color:var(--danger)">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function robrunRunWipe(btn) {
+  if (!(await confirmModal('تنفيذ Wipe الآن', 'سيتم حذف محتوى القنوات المحددة نهائيًا (مع حماية رسالة ROB RUN). هل أنت متأكد؟'))) return;
+  const orig = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'جارٍ التنفيذ...'; }
+  try {
+    const res = await api('/api/robrun/wipe/run', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+    toast(`Wipe: ${res.result.deleted} عنصر محذوف، ${res.result.failed} فشل`, res.result.ok ? 'success' : 'error');
+    navigate('robrun-wipe');
+  } catch (e) { toast(e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
 }
 
 // ============================================================
@@ -3973,12 +4431,13 @@ const pages = {
   emojis: { title: 'Emoji Manager', subtitle: 'إدارة الإيموجيات', fn: pageEmojis },
   builder: { title: 'Message Builder', subtitle: 'إنشاء رسائل Discord', fn: pageBuilder },
     'movie-customizer': { title: 'Movie Night Customizer', subtitle: 'تخصيص رسائل وإيموجيات السينما', fn: pageMovieCustomizer },
-  robrun: { title: 'Robrun Manager', subtitle: 'إدارة سيرفر Robrun بدورة 7 أيام', fn: pageRobrun },
+  robrun: { title: 'Robrun Manager', subtitle: 'إدارة سيرفر Robrun بمدة قابلة للتخصيص', fn: pageRobrun },
   'robrun-customize': { title: 'Robrun Customization', subtitle: 'تخصيص نصوص وإيموجيات وصورة اللوحة', fn: pageRobrunCustomize },
   'robrun-participants': { title: 'Robrun Participants', subtitle: 'إدارة المشاركين', fn: pageRobrunParticipants },
   'robrun-history': { title: 'Robrun History', subtitle: 'سجل الجلسات السابقة', fn: pageRobrunHistory },
   'robrun-features': { title: 'Robrun Features', subtitle: 'القنوات، Auto Join، Info، Help، Settlement، Clan', fn: pageRobrunFeatures },
-  'robrun-announcements': { title: 'Robrun Announcements', subtitle: 'إدارة إعلانات ROB RUN', fn: pageRobrunAnnouncements },
+  'robrun-announcements': { title: 'Robrun Announcements', subtitle: 'إدارة إعلانات ROB RUN وConflict', fn: pageRobrunAnnouncements },
+  'robrun-wipe': { title: 'Robrun Wipe Manager', subtitle: 'تنظيف القنوات الدوري والآمن', fn: pageRobrunWipe },
   settings: { title: 'Settings', subtitle: 'معلومات النظام', fn: pageSettings },
 };
 

@@ -239,6 +239,24 @@ async function main(): Promise<void> {
       assert.equal(del.json.state.settings.has_image, false);
     });
 
+    await test('Info gallery image upload is served and removable', async () => {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+      const upload = await fetch(base() + '/api/robrun/info-image/page_test', {
+        method: 'POST',
+        headers: { ...admin(), 'Content-Type': 'image/png' },
+        body: png,
+      });
+      assert.equal(upload.status, 200);
+      const img = await fetch(base() + '/api/robrun/info-image/page_test', { headers: admin() });
+      assert.equal(img.status, 200);
+      assert.equal(img.headers.get('content-type'), 'image/png');
+      assert.equal(Buffer.compare(Buffer.from(await img.arrayBuffer()), png), 0);
+      const del = await send('DELETE', '/api/robrun/info-image/page_test');
+      assert.equal(del.status, 200);
+      const gone = await fetch(base() + '/api/robrun/info-image/page_test', { headers: admin() });
+      assert.equal(gone.status, 404);
+    });
+
     await test('simulate-expiry requires confirmation and an active session', async () => {
       const noConfirm = await send('POST', '/api/robrun/test/expire', {});
       assert.equal(noConfirm.status, 400);
@@ -261,17 +279,22 @@ async function main(): Promise<void> {
 
       const saved = await send('PUT', '/api/robrun/features', {
         features: {
-          settlement: { level: '7', areas: [{ id: 'x1', name: 'Zone X', number: 4 }] },
-          info: { title: 'Live Info' },
+          info: { nextEmoji: '⏭️' },
+          conflict: { title: 'Live Conflict', locations: [{ id: 'x1', name: 'Zone X' }] },
+          help: { cooldownSeconds: 30 },
         },
       });
       assert.equal(saved.status, 200);
-      assert.equal(saved.json.features.settlement.level, '7');
-      assert.equal(saved.json.features.settlement.areas[0].name, 'Zone X');
-      assert.equal(saved.json.features.info.title, 'Live Info');
+      assert.equal(saved.json.features.info.nextEmoji, '⏭️');
+      assert.equal(saved.json.features.conflict.locations[0].name, 'Zone X');
+      assert.equal(saved.json.features.help.cooldownSeconds, 30);
 
       const after = await get('/api/robrun/features');
-      assert.equal(after.json.features.settlement.level, '7');
+      assert.equal(after.json.features.conflict.title, 'Live Conflict');
+
+      // Settlement is per-session: without an active session it must refuse.
+      const noSession = await send('PUT', '/api/robrun/settlement', { level: '7', areas: [] });
+      assert.equal(noSession.status, 400);
     });
 
     await test('announcement draft/send guard and request logs work', async () => {
@@ -287,10 +310,11 @@ async function main(): Promise<void> {
       const list = await get('/api/robrun/announcements');
       assert.ok(list.json.announcements.some((a: any) => a.id === id));
 
-      // No bot client in this harness: sending must fail cleanly.
+      // No bot client in this harness: activation still succeeds, panel refresh is reported.
       const sendNow = await send('POST', `/api/robrun/announcements/${id}/send`, {});
-      assert.equal(sendNow.status, 400);
-      assert.equal(sendNow.json.ok, false);
+      assert.equal(sendNow.status, 200);
+      assert.equal(sendNow.json.ok, true);
+      assert.equal(sendNow.json.panelUpdated, false);
 
       const del = await send('DELETE', `/api/robrun/announcements/${id}`);
       assert.equal(del.status, 200);
@@ -321,6 +345,17 @@ async function main(): Promise<void> {
       assert.match(first.json.age, /^\d+ Days, \d+ Hours$/);
       assert.match(first.json.remaining, /^\d+ Days, \d+ Hours$/);
       assert.equal(first.headers.get('cache-control'), 'no-store');
+
+      const setSettlement = await send('PUT', '/api/robrun/settlement', {
+        level: '3',
+        areas: [{ id: 's1', name: 'Alpha', number: 1 }],
+      });
+      assert.equal(setSettlement.status, 200);
+      assert.equal(setSettlement.json.settlement.level, '3');
+      assert.equal(setSettlement.json.settlement.areas[0].name, 'Alpha');
+      const readSettlement = await get('/api/robrun/settlement');
+      assert.equal(readSettlement.json.sessionId, liveSession.id);
+      assert.equal(readSettlement.json.settlement.areas[0].number, 1);
 
       await robrunDb.addRobrunParticipant({
         sessionId: liveSession.id,

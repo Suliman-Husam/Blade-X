@@ -38,6 +38,7 @@ export interface RobrunSession {
   status: RobrunSessionStatus;
   started_at: number;
   expires_at: number;
+  duration_ms: number;
   ended_at: number | null;
   end_reason: string | null;
   panel_channel_id: string | null;
@@ -122,6 +123,7 @@ export const DEFAULT_TEXTS: Record<string, string> = {
   join_already: '⚠️ أنت مسجل بالفعل في هذه الجلسة.\nYou are already registered in this session.',
   join_expired: '❌ انتهت مدة هذه الجلسة. لا يمكن التسجيل الآن.\nThis session has expired.',
   join_unavailable: '❌ لا يوجد سيرفر Robrun متاح حاليًا.\nNo Robrun server is available right now.',
+  join_stale: '❌ هذه اللوحة قديمة. استخدم لوحة ROB RUN الحالية.\nThis panel is outdated. Use the current ROB RUN panel.',
   join_full: '❌ اكتمل عدد المشاركين في هذه الجلسة.\nThis session is full.',
   join_error: '❌ تعذّر إكمال التسجيل. حاول مرة أخرى.\nCould not complete registration. Please try again.',
 
