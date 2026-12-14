@@ -27,7 +27,7 @@ import {
   type StringSelectMenuInteraction,
 } from 'discord.js';
 import { config } from '../config.js';
-import { getActiveRobrunSession, getRobrunSettings, listRobrunParticipants } from './database.js';
+import { getActiveRobrunSession, getRobrunParticipant, getRobrunSettings, listRobrunParticipants } from './database.js';
 import { hexToInt, type RobrunHelpTypeConfig } from './features.js';
 import { resolveEmoji } from './panel.js';
 import {
@@ -132,13 +132,14 @@ async function buildInfoContainer(
     files.push(new AttachmentBuilder(uploaded.data, { name }));
     galleryUrl = `attachment://${name}`;
   }
-  const gallery = imageGallery(galleryUrl);
-  if (gallery) container.addMediaGalleryComponents(gallery);
   const heading = [resolveEmoji(client, page.emoji), page.title].filter(Boolean).join(' ');
   if (heading) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${heading}`.slice(0, 4000)));
   if (page.description) {
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(page.description.slice(0, 3900)));
   }
+  // Title and text first, image underneath.
+  const gallery = imageGallery(galleryUrl);
+  if (gallery) container.addMediaGalleryComponents(gallery);
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(`-# ${safeIndex + 1} / ${pages.length}`),
   );
@@ -195,15 +196,23 @@ async function handleInfoNav(
 // ============================================================
 // Emergency Help
 // ============================================================
+/** Help is restricted to registered players of the active session. */
+async function getPlayerSession(userId: string) {
+  const session = await getActiveRobrunSession();
+  if (!session || session.expires_at <= Date.now()) return null;
+  const participant = await getRobrunParticipant(session.id, userId);
+  return participant ? session : null;
+}
+
 async function handleHelpButton(interaction: ButtonInteraction): Promise<void> {
   const features = await getRobrunFeatures();
   if (!features.help.enabled) {
     await replyEphemeral(interaction, errorContainer('Emergency Help is disabled.'));
     return;
   }
-  const session = await getActiveRobrunSession();
+  const session = await getPlayerSession(interaction.user.id);
   if (!session) {
-    await replyEphemeral(interaction, errorContainer('No active ROB RUN session.'));
+    await replyEphemeral(interaction, errorContainer(features.help.playerOnlyText));
     return;
   }
   const types = features.help.types;
@@ -236,6 +245,10 @@ async function handleHelpSelect(interaction: StringSelectMenuInteraction): Promi
     await interaction.reply({ content: '❌ نوع غير معروف.', flags: EPHEMERAL });
     return;
   }
+  if (!(await getPlayerSession(interaction.user.id))) {
+    await interaction.reply({ content: features.help.playerOnlyText, flags: EPHEMERAL });
+    return;
+  }
   const modal = new ModalBuilder()
     .setCustomId(`robrun:help:modal:${type}`)
     .setTitle(features.help.types[type as keyof typeof features.help.types].label.slice(0, 45));
@@ -263,6 +276,11 @@ async function handleHelpModal(interaction: ModalSubmitInteraction, client: Clie
 
   await interaction.deferReply({ flags: EPHEMERAL });
   const now = Date.now();
+  const session = await getPlayerSession(interaction.user.id);
+  if (!session) {
+    await interaction.editReply({ content: features.help.playerOnlyText });
+    return;
+  }
   if (features.help.cooldownSeconds > 0) {
     const last = await getLastHelpRequest(config.guildId, interaction.user.id);
     const waitMs = features.help.cooldownSeconds * 1000 - (now - (last?.created_at ?? 0));
@@ -275,10 +293,9 @@ async function handleHelpModal(interaction: ModalSubmitInteraction, client: Clie
     }
   }
 
-  const session = await getActiveRobrunSession();
   const details = interaction.fields.getTextInputValue('details')?.trim() || null;
   const request = await createHelpRequest({
-    sessionId: session?.id ?? null,
+    sessionId: session.id,
     userId: interaction.user.id,
     username: interaction.user.username,
     avatarUrl: interaction.user.displayAvatarURL({ size: 128, extension: 'png' }),

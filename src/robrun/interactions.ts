@@ -22,7 +22,7 @@ import {
 import { getRobrunFeatures } from './featuresDatabase.js';
 import { handleRobrunFeatureInteraction } from './featuresInteractions.js';
 import { handleRobrunVoiceState, handleVoiceInviteButton } from './autoJoin.js';
-import { formatAgeAndRemaining, getEffectiveStatus } from './panel.js';
+import { formatAgeAndRemaining, getEffectiveStatus, resolveEmoji } from './panel.js';
 import { joinRobrunSession, startRobrunScheduler } from './manager.js';
 
 const JOIN_CUSTOM_ID = 'robrun:join';
@@ -63,30 +63,46 @@ async function showJoinConfirmation(
     Math.max(0, session.expires_at - Date.now()),
   );
 
+  const j = features.join;
+  const emoji = (raw: string): string => resolveEmoji(client, raw);
+  const line = (rawEmoji: string, label: string, value: string): string => {
+    const e = emoji(rawEmoji);
+    return `**${e ? `${e} ` : ''}${label}:** ${value}`;
+  };
+  const statusText = active
+    ? settings.texts.status_active || 'Active'
+    : settings.texts[`status_${status}`] || status;
+
   const container = new ContainerBuilder()
     .setAccentColor(active ? 0x57f287 : 0xed4245)
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`## 🎮 ${features.join.confirmTitle}`),
-      new TextDisplayBuilder().setContent(features.join.confirmText.slice(0, 1900)),
+      new TextDisplayBuilder().setContent(
+        `## ${[emoji(j.confirmEmoji), j.confirmTitle].filter(Boolean).join(' ')}`.slice(0, 4000),
+      ),
+      new TextDisplayBuilder().setContent(j.confirmText.slice(0, 1900)),
       new TextDisplayBuilder().setContent([
-        `**Session:** #${session.id}`,
-        `**Server Code:** \`${session.server_code || settings.server_code || '—'}\``,
-        `**Members Joined:** ${joinedCount}`,
-        `**Server Age:** ${times.age}`,
-        `**Remaining:** ${times.remaining}`,
-        `**Server Status:** ${active ? settings.texts.status_active || 'Active' : settings.texts[`status_${status}`] || status}`,
+        line(j.sessionEmoji, j.sessionLabel, `#${session.id}`),
+        line(j.serverCodeEmoji, j.serverCodeLabel, `\`${session.server_code || settings.server_code || '—'}\``),
+        line(j.membersEmoji, j.membersLabel, String(joinedCount)),
+        line(j.ageEmoji, j.ageLabel, times.age),
+        line(j.remainingEmoji, j.remainingLabel, times.remaining),
+        line(j.statusEmoji, j.statusLabel, statusText),
       ].join('\n')),
     );
 
   const confirm = new ButtonBuilder()
     .setCustomId(`robrun:join:confirm:${session.id}`)
-    .setLabel(features.join.confirmButton.slice(0, 80))
+    .setLabel(j.confirmButton.slice(0, 80))
     .setStyle(ButtonStyle.Success)
     .setDisabled(!active);
   const cancel = new ButtonBuilder()
     .setCustomId('robrun:join:cancel')
-    .setLabel(features.join.cancelButton.slice(0, 80))
+    .setLabel(j.cancelButton.slice(0, 80))
     .setStyle(ButtonStyle.Secondary);
+  const confirmEmoji = emoji(j.confirmButtonEmoji);
+  const cancelEmoji = emoji(j.cancelButtonEmoji);
+  if (confirmEmoji) { try { confirm.setEmoji(confirmEmoji); } catch { /* ignore */ } }
+  if (cancelEmoji) { try { cancel.setEmoji(cancelEmoji); } catch { /* ignore */ } }
   container.addActionRowComponents(
     new ActionRowBuilder<ButtonBuilder>().addComponents(confirm, cancel),
   );

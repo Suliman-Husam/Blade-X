@@ -86,6 +86,7 @@ export interface RobrunFeatureConfig {
     successText: string;
     failureText: string;
     cooldownText: string;
+    playerOnlyText: string;
   };
   settlement: {
     enabled: boolean;
@@ -123,8 +124,23 @@ export interface RobrunFeatureConfig {
     confirmEnabled: boolean;
     confirmTitle: string;
     confirmText: string;
+    confirmEmoji: string;
+    sessionLabel: string;
+    sessionEmoji: string;
+    serverCodeLabel: string;
+    serverCodeEmoji: string;
+    membersLabel: string;
+    membersEmoji: string;
+    ageLabel: string;
+    ageEmoji: string;
+    remainingLabel: string;
+    remainingEmoji: string;
+    statusLabel: string;
+    statusEmoji: string;
     confirmButton: string;
+    confirmButtonEmoji: string;
     cancelButton: string;
+    cancelButtonEmoji: string;
   };
   announcements: {
     activeId: number | null;
@@ -226,6 +242,7 @@ export const DEFAULT_ROBRUN_FEATURES: RobrunFeatureConfig = {
     successText: '✅ تم إرسال طلب المساعدة.',
     failureText: '❌ تعذّر إرسال طلب المساعدة.',
     cooldownText: '⏳ انتظر {seconds} ثانية قبل إرسال طلب جديد.',
+    playerOnlyText: '❌ يمكن للاعبين المسجلين في الجلسة الحالية فقط استخدام Emergency Help.',
   },
   settlement: {
     enabled: true,
@@ -263,8 +280,23 @@ export const DEFAULT_ROBRUN_FEATURES: RobrunFeatureConfig = {
     confirmEnabled: true,
     confirmTitle: 'تأكيد الانضمام إلى ROB RUN',
     confirmText: 'هل تريد الانضمام فعلاً إلى الجلسة الحالية؟',
+    confirmEmoji: '🎮',
+    sessionLabel: 'Session',
+    sessionEmoji: '🆔',
+    serverCodeLabel: 'Server Code',
+    serverCodeEmoji: '🔑',
+    membersLabel: 'Members Joined',
+    membersEmoji: '👥',
+    ageLabel: 'Server Age',
+    ageEmoji: '⏳',
+    remainingLabel: 'Remaining',
+    remainingEmoji: '⌛',
+    statusLabel: 'Server Status',
+    statusEmoji: '📡',
     confirmButton: 'تأكيد الانضمام',
+    confirmButtonEmoji: '✅',
     cancelButton: 'إلغاء',
+    cancelButtonEmoji: '❌',
   },
   announcements: {
     activeId: null,
@@ -443,6 +475,7 @@ export function normalizeRobrunFeatures(raw: unknown, base: RobrunFeatureConfig 
       successText: text(help.successText, d.help.successText, 500),
       failureText: text(help.failureText, d.help.failureText, 500),
       cooldownText: text(help.cooldownText, d.help.cooldownText, 500),
+      playerOnlyText: text(help.playerOnlyText, d.help.playerOnlyText, 500),
     },
     settlement: {
       enabled: flag(settlement.enabled, d.settlement.enabled),
@@ -480,8 +513,23 @@ export function normalizeRobrunFeatures(raw: unknown, base: RobrunFeatureConfig 
       confirmEnabled: flag(join.confirmEnabled, d.join.confirmEnabled),
       confirmTitle: text(join.confirmTitle, d.join.confirmTitle, 256),
       confirmText: text(join.confirmText, d.join.confirmText, 2000),
+      confirmEmoji: text(join.confirmEmoji, d.join.confirmEmoji, 100),
+      sessionLabel: text(join.sessionLabel, d.join.sessionLabel, 80),
+      sessionEmoji: text(join.sessionEmoji, d.join.sessionEmoji, 100),
+      serverCodeLabel: text(join.serverCodeLabel, d.join.serverCodeLabel, 80),
+      serverCodeEmoji: text(join.serverCodeEmoji, d.join.serverCodeEmoji, 100),
+      membersLabel: text(join.membersLabel, d.join.membersLabel, 80),
+      membersEmoji: text(join.membersEmoji, d.join.membersEmoji, 100),
+      ageLabel: text(join.ageLabel, d.join.ageLabel, 80),
+      ageEmoji: text(join.ageEmoji, d.join.ageEmoji, 100),
+      remainingLabel: text(join.remainingLabel, d.join.remainingLabel, 80),
+      remainingEmoji: text(join.remainingEmoji, d.join.remainingEmoji, 100),
+      statusLabel: text(join.statusLabel, d.join.statusLabel, 80),
+      statusEmoji: text(join.statusEmoji, d.join.statusEmoji, 100),
       confirmButton: text(join.confirmButton, d.join.confirmButton, 80),
+      confirmButtonEmoji: text(join.confirmButtonEmoji, d.join.confirmButtonEmoji, 100),
       cancelButton: text(join.cancelButton, d.join.cancelButton, 80),
+      cancelButtonEmoji: text(join.cancelButtonEmoji, d.join.cancelButtonEmoji, 100),
     },
     announcements: { activeId },
     conflict: {

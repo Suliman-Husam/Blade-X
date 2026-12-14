@@ -551,7 +551,7 @@ async function main(): Promise<void> {
   await test('Info gallery navigates 10 pages in place and enforces bounds', async () => {
     const pages = Array.from({ length: 10 }, (_, i) => ({
       id: `p${i + 1}`,
-      imageUrl: '',
+      imageUrl: i === 0 ? 'https://example.com/info-1.png' : '',
       title: `Info ${i + 1}`,
       description: `Desc ${i + 1}`,
       emoji: '',
@@ -578,6 +578,8 @@ async function main(): Promise<void> {
     assert.equal(await featureInteractions.handleRobrunFeatureInteraction(interaction, client), true);
     assert.match(render(), /Info 1/);
     assert.match(render(), /Desc 1/);
+    // Title/text must come before the image.
+    assert.ok(render().indexOf('Info 1') < render().indexOf('https://example.com/info-1.png'));
 
     interaction.customId = 'robrun:info:111111111111111111:0:next';
     await featureInteractions.handleRobrunFeatureInteraction(interaction, client);
@@ -593,6 +595,47 @@ async function main(): Promise<void> {
     interaction.customId = 'robrun:info:222222222222222222:0:next';
     await featureInteractions.handleRobrunFeatureInteraction(interaction, client);
     assert.match(JSON.stringify(payload), /ليس لك/, 'another member cannot drive the gallery');
+  });
+
+  await test('Emergency Help is restricted to registered players', async () => {
+    const session = await robrunDb.createRobrunSession({
+      guildId: process.env.GUILD_ID!,
+      serverCode: 'HELP-GUARD',
+      startedAt: Date.now(),
+    });
+    await robrunDb.addRobrunParticipant({
+      sessionId: session.id,
+      userId: '111111111111111111',
+      username: 'player',
+      maxParticipants: 0,
+    });
+    const client: any = { guilds: { cache: new Map([[process.env.GUILD_ID!, { emojis: { cache: new Map() } }]]) } };
+    const makeInteraction = (userId: string) => {
+      const replies: any[] = [];
+      return {
+        replies,
+        interaction: {
+          customId: 'robrun:help',
+          user: { id: userId, username: `user-${userId}` },
+          isButton: () => true,
+          isStringSelectMenu: () => false,
+          isModalSubmit: () => false,
+          isRepliable: () => true,
+          replied: false,
+          deferred: false,
+          reply: async (p: any) => { replies.push(p); },
+        } as any,
+      };
+    };
+
+    const outsider = makeInteraction('222222222222222222');
+    await featureInteractions.handleRobrunFeatureInteraction(outsider.interaction, client);
+    assert.match(JSON.stringify(outsider.replies), /فقط استخدام Emergency Help/);
+
+    const player = makeInteraction('111111111111111111');
+    await featureInteractions.handleRobrunFeatureInteraction(player.interaction, client);
+    assert.match(JSON.stringify(player.replies), /robrun:help:select/);
+    await robrunDb.endRobrunSession(session.id, 'ended', 'test_cleanup');
   });
 
   await test('voice verification invites are unique per session and member', async () => {
