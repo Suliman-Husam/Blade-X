@@ -69,10 +69,6 @@ async function showJoinConfirmation(
     const e = emoji(rawEmoji);
     return `**${e ? `${e} ` : ''}${label}:** ${value}`;
   };
-  const statusText = active
-    ? settings.texts.status_active || 'Active'
-    : settings.texts[`status_${status}`] || status;
-
   const container = new ContainerBuilder()
     .setAccentColor(active ? 0x57f287 : 0xed4245)
     .addTextDisplayComponents(
@@ -81,12 +77,10 @@ async function showJoinConfirmation(
       ),
       new TextDisplayBuilder().setContent(j.confirmText.slice(0, 1900)),
       new TextDisplayBuilder().setContent([
-        line(j.sessionEmoji, j.sessionLabel, `#${session.id}`),
         line(j.serverCodeEmoji, j.serverCodeLabel, `\`${session.server_code || settings.server_code || '—'}\``),
         line(j.membersEmoji, j.membersLabel, String(joinedCount)),
         line(j.ageEmoji, j.ageLabel, times.age),
         line(j.remainingEmoji, j.remainingLabel, times.remaining),
-        line(j.statusEmoji, j.statusLabel, statusText),
       ].join('\n')),
     );
 

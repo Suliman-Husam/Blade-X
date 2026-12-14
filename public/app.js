@@ -3850,8 +3850,6 @@ async function pageRobrunFeatures() {
         ${rbText('rb-f-join-emoji', 'إيموجي عنوان التأكيد', f.join.confirmEmoji, { max: 100 })}
         ${rbText('rb-f-join-title', 'عنوان التأكيد', f.join.confirmTitle, { max: 256 })}
         ${rbArea('rb-f-join-text', 'نص التأكيد', f.join.confirmText, { max: 2000 })}
-        ${rbText('rb-f-join-session-label', 'عنوان Session', f.join.sessionLabel, { max: 80 })}
-        ${rbText('rb-f-join-session-emoji', 'إيموجي Session', f.join.sessionEmoji, { max: 100 })}
         ${rbText('rb-f-join-code-label', 'عنوان Server Code', f.join.serverCodeLabel, { max: 80 })}
         ${rbText('rb-f-join-code-emoji', 'إيموجي Server Code', f.join.serverCodeEmoji, { max: 100 })}
         ${rbText('rb-f-join-members-label', 'عنوان Members Joined', f.join.membersLabel, { max: 80 })}
@@ -3860,8 +3858,6 @@ async function pageRobrunFeatures() {
         ${rbText('rb-f-join-age-emoji', 'إيموجي Server Age', f.join.ageEmoji, { max: 100 })}
         ${rbText('rb-f-join-remaining-label', 'عنوان Remaining', f.join.remainingLabel, { max: 80 })}
         ${rbText('rb-f-join-remaining-emoji', 'إيموجي Remaining', f.join.remainingEmoji, { max: 100 })}
-        ${rbText('rb-f-join-status-label', 'عنوان Server Status', f.join.statusLabel, { max: 80 })}
-        ${rbText('rb-f-join-status-emoji', 'إيموجي Server Status', f.join.statusEmoji, { max: 100 })}
         ${rbText('rb-f-join-confirm-btn', 'زر التأكيد', f.join.confirmButton, { max: 80 })}
         ${rbText('rb-f-join-confirm-btn-emoji', 'إيموجي زر التأكيد', f.join.confirmButtonEmoji, { max: 100 })}
         ${rbText('rb-f-join-cancel-btn', 'زر الإلغاء', f.join.cancelButton, { max: 80 })}
@@ -4053,8 +4049,6 @@ async function robrunSaveFeatures(btn) {
         confirmTitle: rbVal('rb-f-join-title'),
         confirmText: rbVal('rb-f-join-text'),
         confirmEmoji: rbVal('rb-f-join-emoji'),
-        sessionLabel: rbVal('rb-f-join-session-label'),
-        sessionEmoji: rbVal('rb-f-join-session-emoji'),
         serverCodeLabel: rbVal('rb-f-join-code-label'),
         serverCodeEmoji: rbVal('rb-f-join-code-emoji'),
         membersLabel: rbVal('rb-f-join-members-label'),
@@ -4063,8 +4057,6 @@ async function robrunSaveFeatures(btn) {
         ageEmoji: rbVal('rb-f-join-age-emoji'),
         remainingLabel: rbVal('rb-f-join-remaining-label'),
         remainingEmoji: rbVal('rb-f-join-remaining-emoji'),
-        statusLabel: rbVal('rb-f-join-status-label'),
-        statusEmoji: rbVal('rb-f-join-status-emoji'),
         confirmButton: rbVal('rb-f-join-confirm-btn'),
         confirmButtonEmoji: rbVal('rb-f-join-confirm-btn-emoji'),
         cancelButton: rbVal('rb-f-join-cancel-btn'),
