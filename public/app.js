@@ -2871,6 +2871,15 @@ async function pageRobrun() {
           <span class="hint">الافتراضي 7 أيام. تُحفظ started_at وexpires_at وduration_ms في Turso ولا تتأثر بإعادة تشغيل البوت.</span>
         </div>
         <div class="form-row">
+          <label>Server Age — ابدأ بعمر مخصص (يدويًا)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="rb-age-days" type="number" min="0" max="365" value="0" style="width:110px"> يوم
+            <input id="rb-age-hours" type="number" min="0" max="23" value="0" style="width:110px"> ساعة
+            <button class="btn-primary" ${channelKnown ? '' : 'disabled'} onclick="robrunStartServerWithAge()">▶️ Start / Restart with Custom Age</button>
+          </div>
+          <span class="hint">مثال: مدة 7 أيام + عمر 3 أيام ← يبدأ العداد من 3 أيام ويتبقى 4 أيام. يجب أن يكون العمر أقل من المدة.</span>
+        </div>
+        <div class="form-row">
           <label>قناة لوحة Robrun</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <select id="rb-channel-select" style="flex:1;min-width:220px">${robrunChannelOptions(settings.channel_id)}</select>
@@ -2933,6 +2942,26 @@ async function robrunStartServer() {
   try {
     await api('/api/robrun/server/start', { method: 'POST', body: JSON.stringify(robrunDurationBody()) });
     toast('تم بدء سيرفر Robrun', 'success');
+    navigate('robrun');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function robrunAgeBody() {
+  return {
+    ageDays: Number(document.getElementById('rb-age-days')?.value || 0),
+    ageHours: Number(document.getElementById('rb-age-hours')?.value || 0),
+  };
+}
+
+async function robrunStartServerWithAge() {
+  const active = robrunCache?.state?.status === 'active';
+  const endpoint = active ? '/api/robrun/server/restart' : '/api/robrun/server/start';
+  try {
+    await api(endpoint, {
+      method: 'POST',
+      body: JSON.stringify({ ...robrunDurationBody(), ...robrunAgeBody() }),
+    });
+    toast(active ? 'تم بدء دورة جديدة بعمر مخصص' : 'تم بدء سيرفر بعمر مخصص', 'success');
     navigate('robrun');
   } catch (e) { toast(e.message, 'error'); }
 }

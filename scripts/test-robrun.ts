@@ -494,6 +494,16 @@ async function main(): Promise<void> {
     const secondId = [...fake.messages.keys()][0];
     assert.notEqual(secondId, firstId);
     assert.equal((await robrunDb.getRobrunSettings()).panel_message_id, secondId);
+
+    // Custom age: started_at shifts back, expires_at stays started_at + duration.
+    const aged = await manager.startRobrunServer(fake.client, 'tester', 7 * DAY, 3 * DAY);
+    assert.equal(aged.ok, true, aged.error);
+    const agedSession = aged.data!.session;
+    assert.equal(agedSession.duration_ms, 7 * DAY);
+    assert.ok(Math.abs((Date.now() - agedSession.started_at) - 3 * DAY) < 10_000);
+    assert.ok(Math.abs((agedSession.expires_at - Date.now()) - 4 * DAY) < 10_000);
+    assert.equal(fake.messages.size, 1);
+    await manager.endRobrunServer(fake.client, 'manual', 'tester');
   });
 
   await test('feature config persists, merges and sanitizes values', async () => {

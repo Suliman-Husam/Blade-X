@@ -374,14 +374,16 @@ export async function startRobrunServer(
   client: Client,
   actor: string | null,
   durationMs?: number,
+  ageMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
-  return withLifecycleLock(() => startRobrunServerInner(client, actor, durationMs));
+  return withLifecycleLock(() => startRobrunServerInner(client, actor, durationMs, ageMs));
 }
 
 async function startRobrunServerInner(
   client: Client,
   actor: string | null,
   durationMs?: number,
+  ageMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
   await expireDueRobrunSessions();
   const existing = await getActiveRobrunSession();
@@ -394,10 +396,14 @@ async function startRobrunServerInner(
   const check = validateRobrunChannel(client, channelId);
   if (!check.ok) return { ok: false, error: check.error };
 
+  const duration = durationMs ?? ROBRUN_DURATION_MS;
+  // A custom age only shifts started_at; expires_at stays started_at + duration.
+  const age = Math.max(0, Math.min(ageMs ?? 0, duration - 60_000));
   const session = await createRobrunSession({
     guildId: config.guildId,
     serverCode: settings.server_code,
-    durationMs,
+    startedAt: Date.now() - age,
+    durationMs: duration,
     createdBy: actor,
     panelChannelId: channelId,
   });
@@ -456,14 +462,16 @@ export async function restartRobrunServer(
   client: Client,
   actor: string | null,
   durationMs?: number,
+  ageMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
-  return withLifecycleLock(() => restartRobrunServerInner(client, actor, durationMs));
+  return withLifecycleLock(() => restartRobrunServerInner(client, actor, durationMs, ageMs));
 }
 
 async function restartRobrunServerInner(
   client: Client,
   actor: string | null,
   durationMs?: number,
+  ageMs?: number,
 ): Promise<RobrunOperationResult<{ session: RobrunSession; messageId?: string }>> {
   await expireDueRobrunSessions();
   const active = await getActiveRobrunSession();
@@ -478,10 +486,13 @@ async function restartRobrunServerInner(
   const check = validateRobrunChannel(client, settings.channel_id);
   if (!check.ok) return { ok: false, error: check.error };
 
+  const duration = durationMs ?? ROBRUN_DURATION_MS;
+  const age = Math.max(0, Math.min(ageMs ?? 0, duration - 60_000));
   const session = await createRobrunSession({
     guildId: config.guildId,
     serverCode: settings.server_code,
-    durationMs,
+    startedAt: Date.now() - age,
+    durationMs: duration,
     createdBy: actor,
     panelChannelId: settings.channel_id,
   });

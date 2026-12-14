@@ -340,8 +340,9 @@ async function handleHelpModal(interaction: ModalSubmitInteraction, client: Clie
   ];
   const allowedMentions = {
     parse: [] as string[],
-    roles: features.help.mentionRoleId ? [features.help.mentionRoleId] : [],
-    users: [interaction.user.id, ...participantIds],
+    roles: features.help.mentionRoleId ? [...new Set([features.help.mentionRoleId])] : [],
+    // Discord rejects duplicate ids ("SET_TYPE_ALREADY_CONTAINS_VALUE").
+    users: [...new Set([interaction.user.id, ...participantIds])],
   };
 
   try {

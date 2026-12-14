@@ -66,6 +66,7 @@ import {
   BUTTON_STYLES,
   DEFAULT_EMOJIS,
   DEFAULT_TEXTS,
+  ROBRUN_DURATION_MS,
   ROBRUN_VARIABLES,
   type RobrunSettingsPatch,
 } from './types.js';
@@ -126,6 +127,19 @@ function parseServerDuration(body: Record<string, unknown>): { ms?: number; erro
   if (!Number.isFinite(ms) || ms < 3_600_000 || ms > 365 * 86_400_000) {
     return { error: 'المدة يجب أن تكون بين ساعة و365 يومًا.' };
   }
+  return { ms: Math.trunc(ms) };
+}
+
+function parseServerAge(body: Record<string, unknown>, durationMs: number): { ms?: number; error?: string } {
+  const hasDays = body.ageDays !== undefined;
+  const hasHours = body.ageHours !== undefined;
+  const hasMs = body.ageMs !== undefined;
+  if (!hasDays && !hasHours && !hasMs) return {};
+  const days = Number(body.ageDays ?? 0);
+  const hours = Number(body.ageHours ?? 0);
+  const ms = hasMs ? Number(body.ageMs) : (days * 24 + hours) * 3_600_000;
+  if (!Number.isFinite(ms) || ms < 0) return { error: 'العمر المخصص غير صالح.' };
+  if (ms >= durationMs) return { error: 'العمر المخصص يجب أن يكون أقل من مدة الجلسة.' };
   return { ms: Math.trunc(ms) };
 }
 
@@ -632,10 +646,13 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
   // ----------------------------------------------------------
   app.post('/api/robrun/server/start', ...guards, async (req: Request, res: Response) => {
     const user = sessionUser(req);
-    const duration = parseServerDuration((req.body ?? {}) as Record<string, unknown>);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const duration = parseServerDuration(body);
     if (duration.error) { res.status(400).json({ ok: false, error: duration.error }); return; }
+    const age = parseServerAge(body, duration.ms ?? ROBRUN_DURATION_MS);
+    if (age.error) { res.status(400).json({ ok: false, error: age.error }); return; }
     try {
-      const result = await startRobrunServer(getClient(), user?.username ?? null, duration.ms);
+      const result = await startRobrunServer(getClient(), user?.username ?? null, duration.ms, age.ms);
       if (!result.ok) { res.status(400).json({ ok: false, error: result.error }); return; }
       res.json({ ok: true, state: await getRobrunState(), session: result.data?.session });
     } catch (e: any) {
@@ -658,10 +675,13 @@ export function registerRobrunRoutes(app: Express, requireAuth: RequestHandler):
 
   app.post('/api/robrun/server/restart', ...guards, async (req: Request, res: Response) => {
     const user = sessionUser(req);
-    const duration = parseServerDuration((req.body ?? {}) as Record<string, unknown>);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const duration = parseServerDuration(body);
     if (duration.error) { res.status(400).json({ ok: false, error: duration.error }); return; }
+    const age = parseServerAge(body, duration.ms ?? ROBRUN_DURATION_MS);
+    if (age.error) { res.status(400).json({ ok: false, error: age.error }); return; }
     try {
-      const result = await restartRobrunServer(getClient(), user?.username ?? null, duration.ms);
+      const result = await restartRobrunServer(getClient(), user?.username ?? null, duration.ms, age.ms);
       if (!result.ok) { res.status(400).json({ ok: false, error: result.error }); return; }
       res.json({ ok: true, state: await getRobrunState(), session: result.data?.session });
     } catch (e: any) {
