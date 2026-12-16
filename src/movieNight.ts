@@ -23,6 +23,7 @@ import {
 import { getText, getColor } from './textRegistry.js';
 import { getEmoji, starStringFromRegistry } from './emojiRegistry.js';
 import { buildV2Panel, buildV2Payload, isV2Available } from './ui/v2.js';
+import { buildSuggestionThanksButton, onMovieSessionStarted } from './movieNightManager/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -163,6 +164,7 @@ function buildThanksCard(
   movieName: string,
   rating: number,
   reviewUrl: string | null,
+  suggestionButton: ButtonBuilder | null = null,
 ): { container: ContainerBuilder; files: AttachmentBuilder[] } {
   const files: AttachmentBuilder[] = [];
   const container = new ContainerBuilder();
@@ -209,8 +211,8 @@ function buildThanksCard(
     new TextDisplayBuilder().setContent(getText('movie_night.thanks.closing', {}, 'شكرًا لمشاركتك! 🤍')),
   );
 
+  const actionButtons: ButtonBuilder[] = [];
   if (reviewUrl) {
-    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
     const btn = new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
       .setURL(reviewUrl);
@@ -220,9 +222,14 @@ function buildThanksCard(
       getText('movie_night.thanks.button', {}, 'عرض تقييمي'), 
       getText('movie_night.thanks.button_emoji', {}, '🔗')
     );
-    
+    actionButtons.push(btn);
+  }
+  if (suggestionButton) actionButtons.push(suggestionButton);
+
+  if (actionButtons.length > 0) {
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
     container.addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(btn),
+      new ActionRowBuilder<ButtonBuilder>().addComponents(actionButtons),
     );
   }
 
@@ -381,7 +388,8 @@ async function refreshUserDM(sessionId: number, userId: string): Promise<void> {
         ? `https://discord.com/channels/${config.guildId}/${threadId}/${reviewMessageId}`
         : null;
 
-      const { container, files } = buildThanksCard(session.movie_name, rating?.rating ?? 0, reviewUrl);
+      const suggestionBtn = await buildSuggestionThanksButton(sessionId).catch(() => null);
+      const { container, files } = buildThanksCard(session.movie_name, rating?.rating ?? 0, reviewUrl, suggestionBtn);
       const payload: any = {
         components: [container],
         flags: MessageFlags.IsComponentsV2,
@@ -615,6 +623,11 @@ export async function startMovieSession(
   if (active) return { error: getText('movie_night.error.active_session_exists', { movie: active.movie_name }, `⚠️ توجد جلسة مفتوحة بالفعل: **${active.movie_name}**.`) };
 
   const sessionId = await createMovieSession(movieName, voiceChannelId, reviewsChannelId, createdBy);
+  try {
+    await onMovieSessionStarted(sessionId);
+  } catch (e) {
+    console.error('[Blade X][movie] ⚠️ category rotation failed (review continues):', e);
+  }
   await ensureMainMessageAndThread(client, sessionId);
 
   let sent = 0, failed = 0;
@@ -883,7 +896,8 @@ async function handleSubmit(interaction: ButtonInteraction): Promise<void> {
     ? `https://discord.com/channels/${config.guildId}/${threadId}/${reviewMessageId}`
     : null;
 
-  const { container, files } = buildThanksCard(session.movie_name, rating, reviewUrl);
+  const suggestionBtn = await buildSuggestionThanksButton(sessionId).catch(() => null);
+  const { container, files } = buildThanksCard(session.movie_name, rating, reviewUrl, suggestionBtn);
 
   console.log(`[Blade X][movie] ✅ handleSubmit: files=${files.length} hasImage=${files.length > 0}`);
 

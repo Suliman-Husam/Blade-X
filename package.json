@@ -16,7 +16,10 @@
     "test:speaking": "tsx scripts/test-speaking.ts",
     "test:navigation": "tsx scripts/test-navigation.ts",
     "test:robrun": "tsx scripts/test-robrun.ts",
-    "test:robrun:http": "tsx scripts/test-robrun-http.ts"
+    "test:robrun:http": "tsx scripts/test-robrun-http.ts",
+    "test:movie-night": "tsx scripts/test-movie-night.ts",
+    "test:movie-night-db": "tsx scripts/test-movie-night-db.ts",
+    "test:movie-night-api": "tsx scripts/test-movie-night-api.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
@@ -27,6 +30,7 @@
     "express": "^5.0.0",
     "express-rate-limit": "^7.4.0",
     "express-session": "^1.18.0",
+    "gifenc": "^1.0.3",
     "helmet": "^8.0.0"
   },
   "devDependencies": {

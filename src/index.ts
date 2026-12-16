@@ -27,6 +27,7 @@ import { seedEmojiDefaults, setEmojiClient, initEmojiRegistry } from './emojiReg
 import { startDashboard } from './dashboard.js';
 import { amongUsCommand, initAmongUs, registerAmongUs } from './amongus/index.js';
 import { initRobrun, registerRobrun } from './robrun/index.js';
+import { initMovieManagerDatabase, registerMovieNightManager } from './movieNightManager/index.js';
 
 const client = new Client({
   intents: [
@@ -212,6 +213,7 @@ process.on('SIGTERM', shutdown);
 async function main(): Promise<void> {
   console.log('[Blade X] Starting application...');
   await initDatabase();
+  await initMovieManagerDatabase();
   await initAmongUs();
   await initRobrun();
 
@@ -240,6 +242,7 @@ async function main(): Promise<void> {
   registerAntiNuke(client);
   registerSelfRoles(client);
   registerMovieNight(client);
+  registerMovieNightManager(client);
   registerSpamTrap(client);
   registerMediaShow(client);
   registerSupport(client);

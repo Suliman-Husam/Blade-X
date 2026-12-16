@@ -1,0 +1,668 @@
+// ============================================================
+// Blade X — Movie Night Manager · Secret movie voting + results
+// ============================================================
+import {
+  Client, ButtonInteraction, TextChannel, MessageFlags,
+  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SectionBuilder,
+  ThumbnailBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder,
+} from 'discord.js';
+import { config } from '../config.js';
+import { getText } from '../textRegistry.js';
+import { getEmoji } from '../emojiRegistry.js';
+import { getColor } from '../textRegistry.js';
+import { getMovieManagerConfig } from './config.js';
+import { isValidHttpUrl, computePollResults, type RandomIntFn } from './logic.js';
+import {
+  getMoviePoll, getMoviePollOptions, getMoviePollVotes, getMovieVote,
+  saveMovieVote, markMoviePollClosed, setMoviePollOptionVotes, setMoviePollWinner,
+  setMoviePollTieEvent, claimMoviePollEvent, createMovieTieEvent, updateMovieTieAnimationState,
+  getMovieTieEvent, getOpenMoviePolls, getClosedMoviePollsPendingResults, setMoviePollMessage,
+  createMoviePoll, setMoviePollResultsMessage,
+} from './database.js';
+import { buildRoulette, type WheelOption } from './roulette.js';
+import type { MoviePoll, MoviePollOption, PollResults } from './types.js';
+
+// ============================================================
+// Small helpers
+// ============================================================
+export function parseTimestamp(ms: number): string { return `<t:${Math.floor(ms / 1000)}:R>`; }
+export function parseFullTimestamp(ms: number): string { return `<t:${Math.floor(ms / 1000)}:f>`; }
+
+function optionEmoji(index: number): string {
+  return getEmoji(`poll_option_${index + 1}`, getEmoji('movie_poll', '🗳️'));
+}
+
+function pollAccent(): number { return getColor('color.movie_poll', 0x8e8e8e); }
+
+function addImageSection(container: ContainerBuilder, text: string, thumbnailUrl: string | null): void {
+  if (thumbnailUrl && isValidHttpUrl(thumbnailUrl)) {
+    try {
+      container.addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+          .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbnailUrl).setDescription('thumbnail')),
+      );
+      return;
+    } catch { /* fall through */ }
+  }
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+}
+
+function addMainImage(container: ContainerBuilder, imageUrl: string | null): void {
+  if (!imageUrl || !isValidHttpUrl(imageUrl)) return;
+  try {
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(imageUrl).setDescription('image')),
+    );
+  } catch { /* ignore broken image */ }
+}
+
+function addFooter(container: ContainerBuilder, key: string, fallback: string): void {
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(getText(key, { botName: config.botName }, fallback)),
+  );
+}
+
+function optionYear(o: { release_year: number | null }): string {
+  return o.release_year ? ` (${o.release_year})` : '';
+}
+
+// ============================================================
+// Rendering the poll message
+// ============================================================
+export interface PollRenderPhase {
+  phase: 'open' | 'closed';
+  results?: PollResults;
+  tieMovies?: string[] | null;
+  winnerMovie?: string | null;
+  winnerOptionId?: number | null;
+  winnerFromRoulette?: boolean;
+  allowManualRoulette?: boolean;
+  announcementMention?: string | null;
+  disableOptionThumbnails?: boolean;
+}
+
+function addOptionLine(container: ContainerBuilder, text: string, thumbnailUrl: string | null): void {
+  if (thumbnailUrl && isValidHttpUrl(thumbnailUrl)) {
+    try {
+      container.addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+          .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbnailUrl).setDescription('poster')),
+      );
+      return;
+    } catch { /* fall through */ }
+  }
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+}
+
+export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], render: PollRenderPhase): ContainerBuilder {
+  const cfg = getMovieManagerConfig();
+  const container = new ContainerBuilder();
+  container.setAccentColor(pollAccent());
+
+  if (render.announcementMention) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(render.announcementMention));
+  }
+
+  if (cfg.poll.authorName) {
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(getText('movie_night.poll.author', { author: cfg.poll.authorName }, '**{author}**')),
+    );
+  }
+
+  const title = getText('movie_night.poll.title', {}, '## 🎬 Movie Night Vote');
+  addImageSection(container, title, cfg.poll.thumbnailUrl);
+
+  const desc = getText('movie_night.poll.description', {}, 'صوّتوا للفيلم القادم! التصويت **سري** — النتائج تظهر فقط بعد الإغلاق.');
+  if (desc) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(desc));
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+
+  if (render.phase === 'open') {
+    options.forEach((o, i) => {
+      addOptionLine(container, getText('movie_night.poll.option_line', {
+        number: String(i + 1), emoji: optionEmoji(i), movie: o.movie_name, year: optionYear(o),
+      }, '`{number}` {emoji} **{movie}**{year}'), render.disableOptionThumbnails ? null : o.poster_url);
+    });
+  } else if (render.results) {
+    for (const entry of render.results.entries) {
+      const idx = options.findIndex((o) => o.id === entry.optionId);
+      const option = idx >= 0 ? options[idx] : null;
+      const marker = entry.isWinner && (render.winnerOptionId == null || entry.optionId === render.winnerOptionId) ? getEmoji('movie_winner', '🏆') : '';
+      addOptionLine(container, getText('movie_night.poll.result_line', {
+        number: String(entry.position + 1),
+        emoji: optionEmoji(Math.max(0, idx)),
+        movie: entry.movieName,
+        year: option ? optionYear(option) : '',
+        votes: String(entry.votes),
+        percent: String(entry.percent),
+        bar: entry.bar,
+        winner: marker,
+      }, '`{number}` {emoji} **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}'), render.disableOptionThumbnails ? null : option?.poster_url ?? null);
+    }
+  }
+
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+
+  if (render.phase === 'open') {
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(getText('movie_night.poll.hidden_notice', {}, '🤫 **النتائج مخفية** حتى انتهاء التصويت. لا يمكن رؤية عدد الأصوات أو النسب الآن.')),
+    );
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(getText('movie_night.poll.closes_at', { relative: parseTimestamp(poll.closes_at), full: parseFullTimestamp(poll.closes_at) }, '⏳ يغلق التصويت {relative} · {full}')),
+    );
+  } else {
+    if (render.results?.noVotes) {
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(getText('movie_night.poll.no_votes_received', {}, '**No Votes Received** — لم يصوّت أحد.')),
+      );
+    } else if (render.tieMovies && render.tieMovies.length > 1 && !render.winnerMovie) {
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(getText('movie_night.poll.tie_no_winner', { movies: render.tieMovies.join(' · ') }, '🤝 **Tie Detected!** {movies}\nلم يتم اختيار فائز بعد.')),
+      );
+    } else if (render.winnerMovie) {
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(getText('movie_night.poll.winner_line', {
+          movie: render.winnerMovie,
+          emoji: getEmoji('movie_winner', '🏆'),
+          method: render.winnerFromRoulette
+            ? getText('movie_night.poll.winner_method_roulette', {}, 'عبر عجلة الحظ')
+            : getText('movie_night.poll.winner_method_votes', {}, 'بالأغلبية'),
+        }, '{emoji} الفيلم الفائز: **{movie}** ({method})')),
+      );
+    }
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(getText('movie_night.poll.closed_notice', { full: parseFullTimestamp(poll.closed_at ?? Date.now()) }, '🔒 تم إغلاق التصويت {full}')),
+    );
+  }
+
+  addFooter(container, 'movie_night.poll.footer', '-# {botName} · Movie Night Vote');
+
+  if (cfg.poll.showTimestamp) {
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`-# <t:${Math.floor(poll.created_at / 1000)}:f>`),
+    );
+  }
+
+  if (render.phase === 'open') {
+    const rows: ButtonBuilder[][] = [];
+    let current: ButtonBuilder[] = [];
+    options.forEach((o, i) => {
+      const btn = new ButtonBuilder()
+        .setCustomId(`mvm:vote:${poll.id}:${o.id}`)
+        .setStyle(ButtonStyle.Secondary)
+        .setLabel(getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}'));
+      try { btn.setEmoji(optionEmoji(i)); } catch { /* ignore invalid emoji */ }
+      current.push(btn);
+      if (current.length === 5) { rows.push(current); current = []; }
+    });
+    if (current.length > 0) rows.push(current);
+    for (const row of rows) {
+      container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(row) as any);
+    }
+  } else {
+    const rows: ButtonBuilder[][] = [];
+    let current: ButtonBuilder[] = [];
+    options.forEach((o, i) => {
+      const btn = new ButtonBuilder()
+        .setCustomId(`mvm:vote:${poll.id}:${o.id}`)
+        .setStyle(ButtonStyle.Secondary)
+        .setLabel(getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}'))
+        .setDisabled(true);
+      try { btn.setEmoji(optionEmoji(i)); } catch { /* ignore */ }
+      current.push(btn);
+      if (current.length === 5) { rows.push(current); current = []; }
+    });
+    if (current.length > 0) rows.push(current);
+    if (render.allowManualRoulette && rows.length < 5) {
+      rows.push([new ButtonBuilder()
+        .setCustomId(`mvm:roulette:run:${poll.id}`)
+        .setStyle(ButtonStyle.Primary)
+        .setLabel(getText('movie_night.roulette.button_run', {}, '🎡 تشغيل عجلة الحظ'))]);
+    }
+    for (const row of rows) {
+      container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(row) as any);
+    }
+  }
+
+  return container;
+}
+
+// ============================================================
+// Create poll
+// ============================================================
+export async function createMoviePollAndSend(client: Client, opts: {
+  sessionId: number | null;
+  options: Array<{ suggestionId: number | null; movieName: string; movieKey: string; releaseYear: number | null; posterUrl: string | null; trailerUrl: string | null }>;
+  channelId?: string | null;
+  durationMs?: number;
+  createdBy: string | null;
+}): Promise<{ ok: true; pollId: number; messageId: string } | { ok: false; error: string }> {
+  const cfg = getMovieManagerConfig();
+  const channelId = opts.channelId ?? cfg.poll.channelId;
+  if (!channelId) return { ok: false, error: getText('movie_night.poll.error_no_channel', {}, '❌ لم تُضبط قناة التصويت.') };
+  if (opts.options.length < cfg.poll.minMovies) return { ok: false, error: getText('movie_night.poll.error_min_movies', { min: String(cfg.poll.minMovies) }, '❌ يجب اختيار {min} أفلام على الأقل.') };
+  if (opts.options.length > cfg.poll.maxMovies) return { ok: false, error: getText('movie_night.poll.error_max_movies', { max: String(cfg.poll.maxMovies) }, '❌ الحد الأقصى {max} فيلم.') };
+
+  const guild = client.guilds.cache.get(config.guildId);
+  const channel = guild?.channels.cache.get(channelId) as TextChannel | undefined;
+  if (!channel || !channel.isTextBased()) return { ok: false, error: getText('movie_night.poll.error_channel_missing', {}, '❌ قناة التصويت غير موجودة.') };
+
+  const duration = opts.durationMs ?? cfg.poll.durationMs;
+  const closesAt = Date.now() + duration;
+  const pollId = await createMoviePoll({
+    session_id: opts.sessionId,
+    channel_id: channelId,
+    closes_at: closesAt,
+    created_by: opts.createdBy,
+    announcement_role_id: cfg.poll.announcementRoleId,
+    results_role_id: cfg.poll.resultsRoleId,
+  }, opts.options.map((o) => ({
+    suggestion_id: o.suggestionId,
+    movie_name: o.movieName,
+    movie_key: o.movieKey,
+    release_year: o.releaseYear,
+    poster_url: o.posterUrl,
+    trailer_url: o.trailerUrl,
+  })));
+
+  const poll = await getMoviePoll(pollId);
+  const options = await getMoviePollOptions(pollId);
+  if (!poll) return { ok: false, error: 'poll insert failed' };
+
+  let container = buildPollContainer(poll, options, {
+    phase: 'open',
+    announcementMention: poll.announcement_role_id ? `<@&${poll.announcement_role_id}>` : null,
+  });
+  const allowedMentions: Record<string, unknown> = { parse: [] };
+  if (poll.announcement_role_id) allowedMentions.roles = [poll.announcement_role_id];
+
+  try {
+    let sent;
+    try {
+      sent = await channel.send({
+        components: [container],
+        flags: MessageFlags.IsComponentsV2,
+        allowedMentions: allowedMentions as any,
+      });
+    } catch (firstError) {
+      if (!options.some((o) => o.poster_url)) throw firstError;
+      console.warn('[Blade X][movie-manager] ⚠️ poll send failed, retrying without option thumbnails:', firstError);
+      container = buildPollContainer(poll, options, {
+        phase: 'open',
+        announcementMention: poll.announcement_role_id ? `<@&${poll.announcement_role_id}>` : null,
+        disableOptionThumbnails: true,
+      });
+      sent = await channel.send({
+        components: [container],
+        flags: MessageFlags.IsComponentsV2,
+        allowedMentions: allowedMentions as any,
+      });
+    }
+    await setMoviePollMessage(pollId, channel.id, sent.id);
+    schedulePollClose(client, pollId, closesAt);
+    return { ok: true, pollId, messageId: sent.id };
+  } catch (e: any) {
+    console.error('[Blade X][movie-manager] ❌ poll send failed:', e);
+    return { ok: false, error: e?.message ?? 'send failed' };
+  }
+}
+
+// ============================================================
+// Voting
+// ============================================================
+export async function handlePollVote(interaction: ButtonInteraction, pollId: number, optionId: number): Promise<void> {
+  const cfg = getMovieManagerConfig();
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
+
+  const poll = await getMoviePoll(pollId);
+  if (!poll) {
+    await interaction.editReply({ content: getText('movie_night.poll.error_not_found', {}, '❌ التصويت غير موجود.') }).catch(() => {});
+    return;
+  }
+  if (poll.status !== 'open' || Date.now() >= poll.closes_at) {
+    await interaction.editReply({ content: getText('movie_night.poll.error_closed', {}, '🔒 انتهى التصويت.') }).catch(() => {});
+    if (poll.status === 'open' && cfg.poll.autoClose) void closeMoviePoll(interaction.client, pollId).catch(() => {});
+    return;
+  }
+  const options = await getMoviePollOptions(pollId);
+  const option = options.find((o) => o.id === optionId);
+  if (!option) {
+    await interaction.editReply({ content: getText('movie_night.poll.error_invalid_option', {}, '❌ خيار غير صالح.') }).catch(() => {});
+    return;
+  }
+  const existing = await getMovieVote(pollId, interaction.user.id);
+  if (existing && existing.option_id === optionId) {
+    await interaction.editReply({
+      content: getText('movie_night.poll.vote_same', { movie: option.movie_name }, 'ℹ️ صوتك مسجل بالفعل على هذا الفيلم.'),
+    }).catch(() => {});
+    return;
+  }
+  if (existing && !cfg.poll.allowVoteChanges) {
+    await interaction.editReply({
+      content: getText('movie_night.poll.error_changes_disabled', {}, '⛔ لا يمكن تغيير الصوت في هذا التصويت.'),
+    }).catch(() => {});
+    return;
+  }
+
+  await saveMovieVote(pollId, interaction.user.id, optionId, existing?.option_id ?? null);
+  const savedVote = await getMovieVote(pollId, interaction.user.id);
+  if (!savedVote || savedVote.option_id !== optionId) {
+    await interaction.editReply({ content: getText('movie_night.poll.error_closed', {}, '🔒 انتهى التصويت.') }).catch(() => {});
+    return;
+  }
+  const position = options.findIndex((o) => o.id === optionId) + 1;
+  await interaction.editReply({
+    content: existing
+      ? getText('movie_night.poll.vote_changed', { number: String(position), movie: option.movie_name }, '✅ تم تحديث صوتك إلى **{number} · {movie}**.')
+      : getText('movie_night.poll.vote_success', { number: String(position), movie: option.movie_name }, '✅ تم تسجيل صوتك على **{number} · {movie}**. يمكنك تغيير اختيارك قبل انتهاء التصويت.'),
+  }).catch(() => {});
+}
+
+// ============================================================
+// Closing & results
+// ============================================================
+const pollTimers = new Map<number, NodeJS.Timeout>();
+
+export function schedulePollClose(client: Client, pollId: number, closesAt: number): void {
+  const existing = pollTimers.get(pollId);
+  if (existing) clearTimeout(existing);
+  if (!getMovieManagerConfig().poll.autoClose) return;
+  const delay = Math.max(0, closesAt - Date.now()) + 500;
+  const timer = setTimeout(() => {
+    pollTimers.delete(pollId);
+    void closeMoviePoll(client, pollId).catch((e) => console.error('[Blade X][movie-manager] close timer:', e));
+  }, Math.min(delay, 2_147_000_000));
+  timer.unref?.();
+  pollTimers.set(pollId, timer);
+}
+
+export interface PollCloseResult {
+  ok: boolean;
+  alreadyClosed?: boolean;
+  results?: PollResults;
+  winnerMovie?: string | null;
+  tie?: boolean;
+  error?: string;
+}
+
+export async function closeMoviePoll(
+  client: Client,
+  pollId: number,
+  opts: { forceRoulette?: boolean; rng?: RandomIntFn } = {},
+): Promise<PollCloseResult> {
+  const before = await getMoviePoll(pollId);
+  if (!before) return { ok: false, error: 'not found' };
+
+  const won = await markMoviePollClosed(pollId);
+  const poll = await getMoviePoll(pollId);
+  if (!poll) return { ok: false, error: 'not found' };
+  if (!won && poll.status === 'open') return { ok: false, error: 'could not close' };
+
+  return finalizeClosedPoll(client, poll, opts);
+}
+
+async function finalizeClosedPoll(
+  client: Client,
+  poll: MoviePoll,
+  opts: { forceRoulette?: boolean; rng?: RandomIntFn } = {},
+): Promise<PollCloseResult> {
+  const cfg = getMovieManagerConfig();
+  const options = await getMoviePollOptions(poll.id);
+  if (options.length === 0) return { ok: false, error: 'no options' };
+  const votes = await getMoviePollVotes(poll.id);
+  const results = computePollResults(
+    options.map((o) => ({ id: o.id, movie_name: o.movie_name, release_year: o.release_year, position: o.position })),
+    votes.map((v) => ({ user_id: v.user_id, option_id: v.option_id })),
+  );
+
+  // Persist final tallies (idempotent).
+  const counts = new Map<number, number>();
+  for (const e of results.entries) counts.set(e.optionId, e.votes);
+  await setMoviePollOptionVotes(poll.id, counts);
+
+  let winnerOptionId: number | null = poll.winner_option_id;
+  let winnerMovie: string | null = null;
+  let tieEventId = poll.tie_event_id;
+  let tieMovies: string[] | null = null;
+  let winnerFromRoulette = false;
+
+  if (results.tie) {
+    const tied = options.filter((o) => results.winnerIds.includes(o.id));
+    tieMovies = tied.map((o) => o.movie_name);
+
+    let tieEvent = tieEventId ? await getMovieTieEvent(tieEventId) : undefined;
+    const shouldSpin = cfg.roulette.enabled && (opts.forceRoulette || (cfg.poll.tieAutoRoulette && cfg.roulette.autoOnTie));
+    if (!tieEvent && shouldSpin) {
+      tieEventId = await runDiscordRoulette(client, poll, tied, opts.rng);
+      tieEvent = tieEventId ? await getMovieTieEvent(tieEventId) : undefined;
+    }
+    if (tieEvent?.winner_option_id != null) {
+      winnerOptionId = tieEvent.winner_option_id;
+      winnerMovie = tieEvent.winner_movie;
+      winnerFromRoulette = true;
+    } else if (winnerOptionId == null) {
+      winnerOptionId = null;
+    }
+  } else if (!results.noVotes) {
+    winnerOptionId = results.winnerIds[0] ?? null;
+  } else {
+    winnerOptionId = null;
+  }
+
+  if (winnerOptionId !== null) {
+    const winner = options.find((o) => o.id === winnerOptionId);
+    winnerMovie = winner?.movie_name ?? winnerMovie;
+  }
+  await setMoviePollWinner(poll.id, winnerOptionId);
+
+  // Edit the original poll message with results (keeps title/description/thumbnail/image).
+  if (poll.message_id) {
+    try {
+      const guild = client.guilds.cache.get(config.guildId);
+      const channel = guild?.channels.cache.get(poll.channel_id) as TextChannel | undefined;
+      const msg = channel ? await channel.messages.fetch(poll.message_id).catch(() => null) : null;
+      if (msg) {
+        const container = buildPollContainer(poll, options, {
+          phase: 'closed',
+          results,
+          tieMovies,
+          winnerMovie,
+          winnerOptionId,
+          winnerFromRoulette,
+          allowManualRoulette: !!tieMovies && tieMovies.length > 1 && !winnerMovie && cfg.roulette.enabled,
+        });
+        await msg.edit({
+          components: [container],
+          flags: MessageFlags.IsComponentsV2,
+          allowedMentions: { parse: [] },
+        } as any);
+      }
+    } catch (e) {
+      console.error('[Blade X][movie-manager] ❌ results edit failed:', e);
+    }
+  }
+
+  // Publish results announcement exactly once.
+  if (cfg.poll.publishResults) {
+    const claimed = await claimMoviePollEvent(poll.id, 'results', JSON.stringify({ winnerOptionId }));
+    if (claimed) {
+      try {
+        const guild = client.guilds.cache.get(config.guildId);
+        const channel = guild?.channels.cache.get(poll.channel_id) as TextChannel | undefined;
+        if (channel) {
+          const mention = poll.results_role_id ? `<@&${poll.results_role_id}> ` : '';
+          const summary = results.noVotes
+            ? getText('movie_night.poll.no_votes_received', {}, '**No Votes Received**')
+            : winnerMovie
+              ? getText('movie_night.poll.results_announcement', { movie: winnerMovie, votes: String(results.totalVotes) }, '🏆 انتهى التصويت! الفائز: **{movie}**')
+              : getText('movie_night.poll.tie_no_winner', { movies: (tieMovies ?? []).join(' · ') }, '🤝 تعادل: {movies}');
+          const ann = await channel.send({
+            content: `${mention}${summary}`.trim(),
+            allowedMentions: poll.results_role_id ? { parse: [], roles: [poll.results_role_id] } : { parse: [] },
+          });
+          await setMoviePollResultsMessage(poll.id, ann.id).catch(() => {});
+        }
+      } catch (e) {
+        console.error('[Blade X][movie-manager] ❌ results announcement failed:', e);
+      }
+    }
+  }
+
+  return { ok: true, results, winnerMovie, tie: results.tie };
+}
+
+// ============================================================
+// Discord roulette animation
+// ============================================================
+async function runDiscordRoulette(client: Client, poll: MoviePoll, tied: MoviePollOption[], rng?: RandomIntFn): Promise<number | null> {
+  const cfg = getMovieManagerConfig();
+  if (!cfg.roulette.enabled) return null;
+  const wheelOptions: WheelOption[] = tied.map((o) => ({ id: o.id, label: o.movie_name }));
+
+  let built;
+  try {
+    built = buildRoulette(wheelOptions, cfg.roulette, rng);
+  } catch (e) {
+    console.error('[Blade X][movie-manager] ❌ roulette build failed:', e);
+    return null;
+  }
+
+  const tieEventId = await createMovieTieEvent({
+    poll_id: poll.id,
+    tiedOptionIds: tied.map((o) => o.id),
+    tiedMovies: tied.map((o) => o.movie_name),
+    winnerOptionId: built.winner.id,
+    winnerMovie: built.winner.label,
+    method: 'roulette',
+    randomValue: built.randomValue,
+  });
+  await setMoviePollTieEvent(poll.id, tieEventId);
+
+  const guild = client.guilds.cache.get(config.guildId);
+  const channel = guild?.channels.cache.get(poll.channel_id) as TextChannel | undefined;
+  if (!channel) return tieEventId;
+
+  const gif = new AttachmentBuilder(built.gif, { name: 'roulette.gif' });
+  const container = new ContainerBuilder();
+  container.setAccentColor(getColor('color.movie_roulette', 0x8e8e8e));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    getText('movie_night.roulette.title', {}, '## 🎡 Movie Roulette'),
+  ));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    getText('movie_night.roulette.tie_list', { movies: tied.map((o) => `**${o.movie_name}**`).join(' · ') }, 'تعادل: {movies}'),
+  ));
+  try {
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://roulette.gif').setDescription('roulette')),
+    );
+  } catch { /* ignore */ }
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    getText('movie_night.roulette.spinning', {}, '🎡 العجلة تدور...') + (cfg.roulette.soundEnabled ? ' 🔊' : ''),
+  ));
+
+  await updateMovieTieAnimationState(tieEventId, JSON.stringify({ startedAt: Date.now(), winner: built.winner.label, frames: built.frames.length, durationMs: cfg.roulette.spinDurationMs }));
+
+  let msg: any = null;
+  try {
+    msg = await channel.send({
+      components: [container],
+      flags: MessageFlags.IsComponentsV2,
+      files: [gif],
+      allowedMentions: { parse: [] },
+    } as any);
+  } catch (e) {
+    console.error('[Blade X][movie-manager] ❌ roulette send failed:', e);
+  }
+
+  if (msg) {
+    await new Promise((r) => setTimeout(r, Math.min(30_000, cfg.roulette.spinDurationMs)));
+    try {
+      const resultContainer = new ContainerBuilder();
+      resultContainer.setAccentColor(getColor('color.movie_roulette', 0x8e8e8e));
+      resultContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        getText('movie_night.roulette.title', {}, '## 🎡 Movie Roulette'),
+      ));
+      resultContainer.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://roulette.gif').setDescription('roulette')),
+      );
+      if (cfg.roulette.resultImageUrl && isValidHttpUrl(cfg.roulette.resultImageUrl)) {
+        try {
+          resultContainer.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(cfg.roulette.resultImageUrl).setDescription('result')),
+          );
+        } catch { /* ignore */ }
+      }
+      resultContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        getText('movie_night.roulette.winner', { movie: built.winner.label }, '🏆 الفيلم الفائز: **{movie}**'),
+      ));
+      resultContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        getText('movie_night.roulette.footer', { botName: config.botName }, '-# {botName} · Movie Roulette'),
+      ));
+      await msg.edit({ components: [resultContainer], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } } as any);
+    } catch (e) {
+      console.error('[Blade X][movie-manager] ❌ roulette edit failed:', e);
+    }
+  }
+
+  await updateMovieTieAnimationState(tieEventId, JSON.stringify({ startedAt: Date.now(), completedAt: Date.now(), winner: built.winner.label, frames: built.frames.length, verified: built.verified }));
+  return tieEventId;
+}
+
+// ============================================================
+// Startup recovery
+// ============================================================
+export async function resumeMoviePolls(client: Client): Promise<void> {
+  try {
+    const cfg = getMovieManagerConfig();
+    const open = await getOpenMoviePolls();
+    for (const poll of open) {
+      if (poll.is_test) continue;
+      if (poll.closes_at <= Date.now()) {
+        if (cfg.poll.autoClose) await closeMoviePoll(client, poll.id).catch((e) => console.error('[Blade X][movie-manager] resume close:', e));
+      } else if (cfg.poll.autoClose) {
+        schedulePollClose(client, poll.id, poll.closes_at);
+      }
+    }
+    const pending = await getClosedMoviePollsPendingResults();
+    for (const poll of pending) {
+      if (poll.is_test) continue;
+      await finalizeClosedPoll(client, poll).catch((e) => console.error('[Blade X][movie-manager] resume finalize:', e));
+    }
+    if (open.length > 0 || pending.length > 0) {
+      console.log(`[Blade X][movie-manager] ♻️ resumed ${open.length} open poll(s), ${pending.length} pending result(s)`);
+    }
+  } catch (e) {
+    console.error('[Blade X][movie-manager] ❌ resume failed:', e);
+  }
+}
+
+/** Public view used by the dashboard: counts are hidden while a poll is open. */
+export async function getPollDashboardView(poll: MoviePoll): Promise<Record<string, unknown>> {
+  const options = await getMoviePollOptions(poll.id);
+  const votes = await getMoviePollVotes(poll.id);
+  const closed = poll.status === 'closed';
+  if (!closed) {
+    return {
+      id: poll.id, status: poll.status, created_at: poll.created_at, closes_at: poll.closes_at,
+      channel_id: poll.channel_id, message_id: poll.message_id,
+      options: options.map((o) => ({ id: o.id, position: o.position, movie_name: o.movie_name, release_year: o.release_year })),
+      resultsHidden: true,
+      participantsHidden: true,
+    };
+  }
+  const results = computePollResults(
+    options.map((o) => ({ id: o.id, movie_name: o.movie_name, release_year: o.release_year, position: o.position })),
+    votes.map((v) => ({ user_id: v.user_id, option_id: v.option_id })),
+  );
+  return {
+    id: poll.id, status: poll.status, created_at: poll.created_at, closes_at: poll.closes_at, closed_at: poll.closed_at,
+    channel_id: poll.channel_id, message_id: poll.message_id, winner_option_id: poll.winner_option_id,
+    tie_event_id: poll.tie_event_id,
+    options: options.map((o) => ({ id: o.id, position: o.position, movie_name: o.movie_name, release_year: o.release_year })),
+    resultsHidden: false,
+    results,
+  };
+}

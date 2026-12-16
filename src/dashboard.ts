@@ -41,6 +41,7 @@ import { updateSelfRoleFull, publishRolePanel } from './selfRoles.js';
 import { getStorageUsage } from './mediaStorage.js';
 import { invalidateMediaEmojiCache } from './mediaShow.js';
 import { registerRobrunRoutes } from './robrun/dashboard.js';
+import { registerMovieNightManagerRoutes } from './movieNightManager/dashboard.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -985,6 +986,7 @@ app.get('/api/spam/session/:id', requireAuth, async (req: Request, res: Response
 // Robrun Manager (independent module — mounted before SPA fallback)
 // ============================================================
 registerRobrunRoutes(app, requireAuth);
+registerMovieNightManagerRoutes(app, requireAuth);
 
 // ============================================================
 // SPA fallback

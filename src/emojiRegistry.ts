@@ -45,6 +45,33 @@ export const DEFAULT_EMOJIS: EmojiDefault[] = [
   { key: 'role_remove', value: '➖', description: 'إزالة رول' },
   { key: 'movie', value: '🎬', description: 'Movie Night عام' },
   { key: 'movie_thread', value: '💬', description: 'Thread المراجعات' },
+  { key: 'movie_suggest', value: '🎬', description: 'اقتراح فيلم' },
+  { key: 'movie_poll', value: '🗳️', description: 'تصويت الأفلام' },
+  { key: 'movie_vote', value: '✅', description: 'تأكيد التصويت' },
+  { key: 'movie_hidden', value: '🤫', description: 'النتائج مخفية' },
+  { key: 'movie_tie', value: '🤝', description: 'تعادل' },
+  { key: 'movie_roulette', value: '🎡', description: 'عجلة الحظ' },
+  { key: 'movie_winner', value: '🏆', description: 'الفائز' },
+  { key: 'movie_approve', value: '✅', description: 'قبول اقتراح' },
+  { key: 'movie_reject', value: '❌', description: 'رفض اقتراح' },
+  { key: 'movie_pending', value: '⏳', description: 'اقتراح Pending' },
+  { key: 'movie_add_poll', value: '➕', description: 'إضافة للتصويت' },
+  { key: 'movie_delete', value: '🗑️', description: 'حذف' },
+  { key: 'poll_option_1', value: '1️⃣', description: 'إيموجي خيار التصويت 1' },
+  { key: 'poll_option_2', value: '2️⃣', description: 'إيموجي خيار التصويت 2' },
+  { key: 'poll_option_3', value: '3️⃣', description: 'إيموجي خيار التصويت 3' },
+  { key: 'poll_option_4', value: '4️⃣', description: 'إيموجي خيار التصويت 4' },
+  { key: 'poll_option_5', value: '5️⃣', description: 'إيموجي خيار التصويت 5' },
+  { key: 'poll_option_6', value: '6️⃣', description: 'إيموجي خيار التصويت 6' },
+  { key: 'poll_option_7', value: '7️⃣', description: 'إيموجي خيار التصويت 7' },
+  { key: 'poll_option_8', value: '8️⃣', description: 'إيموجي خيار التصويت 8' },
+  { key: 'poll_option_9', value: '9️⃣', description: 'إيموجي خيار التصويت 9' },
+  { key: 'poll_option_10', value: '🔟', description: 'إيموجي خيار التصويت 10' },
+  { key: 'category_horror', value: '👻', description: 'إيموجي فئة رعب' },
+  { key: 'category_action', value: '💥', description: 'إيموجي فئة أكشن' },
+  { key: 'category_comedy', value: '😂', description: 'إيموجي فئة كوميديا' },
+  { key: 'category_scifi', value: '🚀', description: 'إيموجي فئة خيال علمي' },
+  { key: 'category_adventure', value: '🧭', description: 'إيموجي فئة مغامرات' },
   { key: 'review_star_filled', value: `<:star_filled:${config.customEmojis.starFilled}>`, description: 'نجمة ممتلئة' },
   { key: 'review_star_empty', value: `<:star_empty:${config.customEmojis.starEmpty}>`, description: 'نجمة فارغة' },
   { key: 'voice_join', value: '🎙️', description: 'دخول روم صوتي' },
@@ -404,6 +431,11 @@ export function validateEmojiInput(value: string): { valid: boolean; reason?: st
   const raw = (value ?? '').trim();
   if (!raw) return { valid: true };
   if (/^<a?:\w+:\d{17,20}>$/.test(raw)) return { valid: true };
+
+  // Looks like custom-emoji markup but is malformed → reject instead of treating it as text.
+  if (/^<a?:/.test(raw) || /:\d{17,20}>$/.test(raw) || (raw.startsWith('<') && raw.includes(':'))) {
+    return { valid: false, reason: 'تنسيق الإيموجي المخصص غير مكتمل (المطلوب <:name:id>)' };
+  }
 
   if (/^\d{17,20}$/.test(raw)) {
     const guild = emojiClientRef?.guilds.cache.get(config.guildId);
