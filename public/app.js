@@ -4808,7 +4808,8 @@ function previewMovieText(key) {
   if (!input) return;
   let text = input.value;
   const vars = {
-    movie: 'Inception', user: '<@1234567890>', rating: '5', average: '4.5', stars: '⭐⭐⭐⭐⭐', count: '10', reason: 'Error', sent: '5', failed: '0', total: '5', botName: 'Blade X', comment: 'فيلم رائع!'
+    movie: 'Inception', user: '<@1234567890>', rating: '5', average: '4.5', stars: '⭐⭐⭐⭐⭐', count: '10', reason: 'Error', sent: '5', failed: '0', total: '5', botName: 'Blade X', comment: 'فيلم رائع!',
+    category: 'Adventure', number: '1', emoji: '🎬', year: ' (2014)', votes: '4', percent: '40', bar: '████░░░░░░', winner: '🏆', method: 'بالأغلبية', status: 'approved', id: '1', max: '3', field: 'movie_name', relative: '<t:1797446779:R>', full: '<t:1797446779:f>', time: '<t:1797446779:f>', url: 'https://example.com',
   };
   text = text.replace(/\{(\w+)\}/g, (match, v) => vars[v] || match);
   text = escapeHtml(text).replace(/\*\*(.*?)\*\*/g, '<b>$1</b>').replace(/\*(.*?)\*/g, '<i>$1</i>').replace(/\n/g, '<br>');
@@ -4968,10 +4969,11 @@ function mnmRender() {
     <div id="mnm-playground-output"></div>
   `;
   mnmAttachListeners();
+  mnmInitPollBuilder();
 }
 
 function mnmAttachListeners() {
-  document.querySelectorAll('#mnm-tab-content [data-mnm-path], #mnm-tab-content [data-mnm-text], #mnm-tab-content [data-mnm-emoji], #mnm-tab-content [data-mnm-color], #mnm-tab-content [data-mnm-cat-name], #mnm-tab-content [data-mnm-cat-enabled]').forEach((el) => {
+  document.querySelectorAll('#mnm-tab-content [data-mnm-path], #mnm-tab-content [data-mnm-text], #mnm-tab-content [data-mnm-emoji], #mnm-tab-content [data-mnm-color], #mnm-tab-content [data-mnm-cat-name], #mnm-tab-content [data-mnm-cat-enabled], #mnm-tab-content [data-mnm-cat-color]').forEach((el) => {
     el.addEventListener('input', () => mnmSetDirty(true));
     el.addEventListener('change', () => mnmSetDirty(true));
   });
@@ -5030,6 +5032,7 @@ function mnmCollectCategories() {
     id: Number(row.dataset.catId),
     name: row.querySelector('[data-mnm-cat-name]').value,
     emoji_key: row.querySelector('[data-mnm-emoji]').dataset.mnmEmoji,
+    color: row.querySelector('[data-mnm-cat-color]')?.value ?? '#8e8e8e',
     enabled: row.querySelector('[data-mnm-cat-enabled]').checked ? 1 : 0,
   }));
 }
@@ -5084,56 +5087,61 @@ function mnmTabSuggestions() {
       ${mnmRow('Test Channel (Playground)', mnmChannelSelect('suggestions.testChannelId', s.testChannelId, [0]), 'لا يُرسل الاختبار إلى قناة الاقتراحات الحقيقية إن كانت مضبوطة.')}
       ${mnmRow('Maximum Suggestions Per Member', `${mnmNumberInput('suggestions.maxPerMember', s.maxPerMember, 0, 25)} <span class="mnm-vars">0 = بلا حد</span>`)}
       ${mnmRow('Required Movie Name', '<span class="badge success">إجباري دائمًا</span>')}
-      ${mnmRow('Require Release Year', mnmCheckbox('suggestions.requireYear', s.requireYear, 'إجباري'))}
-      ${mnmRow('Require Poster URL', mnmCheckbox('suggestions.requirePoster', s.requirePoster, 'إجباري'))}
-      ${mnmRow('Require Trailer URL', mnmCheckbox('suggestions.requireTrailer', s.requireTrailer, 'إجباري'))}
-      ${mnmRow('Require Suggestion Reason', mnmCheckbox('suggestions.requireReason', s.requireReason, 'إجباري'))}
+      ${mnmRow('Why This Movie?', '<span class="badge success">إجباري دائمًا (متعدد الأسطر)</span>')}
       ${mnmRow('Allow Same Movie From Different Members', mnmCheckbox('suggestions.allowDuplicateAcrossMembers', s.allowDuplicateAcrossMembers, 'السماح'))}
       ${mnmRow('Suggestion Button Style', mnmSelectInput('suggestions.buttonStyle', s.buttonStyle, ['Primary', 'Secondary', 'Success', 'Danger']), 'Discord button styles فقط — لا يمكن تعيين HEX مخصص لزر Discord.')}
+      ${mnmRow('Attendance Notice', mnmCheckbox('suggestions.attendanceNoticeEnabled', s.attendanceNoticeEnabled, 'عرض التنبيه داخل Modal'))}
+      ${mnmRow('Display Member Avatar', mnmCheckbox('suggestions.displayMemberAvatar', s.displayMemberAvatar, 'استخدام صورة العضو كـ Thumbnail'))}
+      ${mnmRow('Use Category Color', mnmCheckbox('suggestions.useCategoryColor', s.useCategoryColor, 'لون Embed من الفئة'))}
+      ${mnmRow('Mention Outside Embed', mnmCheckbox('suggestions.mentionOutside', s.mentionOutside, 'منشن إضافي خارج Embed (معطّل افتراضيًا)'))}
+      ${mnmRow('Suggestion Thumbnail URL', `<input type="text" id="mnm-sug-thumbnail" data-mnm-path="suggestions.thumbnailUrl" data-mnm-type="nullable" value="${mnmEsc(s.thumbnailUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-thumbnail')">`)}
+      ${mnmRow('Suggestion Main Image URL', `<input type="text" id="mnm-sug-image" data-mnm-path="suggestions.imageUrl" data-mnm-type="nullable" value="${mnmEsc(s.imageUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-image')">`)}
+      ${mnmRow('Footer Icon URL', `<input type="text" data-mnm-path="suggestions.footerIconUrl" data-mnm-type="nullable" value="${mnmEsc(s.footerIconUrl || '')}" placeholder="https://...">`)}
+      ${mnmRow('Embed Color', `<input type="color" data-mnm-path="suggestions.embedColor" value="${mnmEsc(s.embedColor)}">`)}
     `, 'كل الرسائل والإيموجيات أدناه مرتبطة مباشرة بـ Text Customizer و Emoji Manager.')
     + mnmPanel('🔘 Suggestion Button & Modal', `
       ${mnmTextRow('movie_night.suggest.button')}
       ${mnmEmojiRow('movie_suggest')}
       ${mnmTextRow('movie_night.suggest.modal_title')}
-      ${mnmTextRow('movie_night.suggest.field_movie')}
-      ${mnmTextRow('movie_night.suggest.field_year')}
-      ${mnmTextRow('movie_night.suggest.field_poster')}
-      ${mnmTextRow('movie_night.suggest.field_trailer')}
-      ${mnmTextRow('movie_night.suggest.field_reason')}
-      ${mnmDetails('Placeholders', [
-        'placeholder_movie', 'placeholder_year', 'placeholder_poster', 'placeholder_trailer', 'placeholder_reason',
-      ].map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join(''))}
+      ${mnmTextRow('movie_night.suggest.modal_movie_label')}
+      ${mnmTextRow('movie_night.suggest.modal_reason_label')}
+      ${mnmTextRow('movie_night.suggest.modal_movie_placeholder')}
+      ${mnmTextRow('movie_night.suggest.modal_reason_placeholder')}
+      ${mnmTextRow('movie_night.suggest.attendance_notice')}
     `)
     + mnmPanel('✉️ Messages', `
       ${mnmTextRow('movie_night.suggest.success')}
       ${mnmTextRow('movie_night.suggest.saved_no_channel')}
       ${mnmDetails('Error messages', [
         'error_disabled', 'error_session', 'error_not_recipient', 'error_limit', 'error_duplicate',
-        'error_duplicate_other', 'error_invalid', 'error_channel', 'error_poll_open',
+        'error_duplicate_other', 'error_invalid', 'error_channel',
       ].map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join(''))}
-      ${mnmDetails('Suggestion card', [
-        'card_title', 'card_category', 'card_movie', 'card_year', 'card_submitter', 'card_trailer',
-        'card_reason', 'card_time', 'card_status', 'card_footer', 'status_pending', 'status_approved', 'status_rejected',
+      ${mnmDetails('Suggestion Embed', [
+        'embed_title', 'embed_description', 'embed_field_movie_name', 'embed_field_movie',
+        'embed_field_category_name', 'embed_field_category', 'embed_field_submitter_name',
+        'embed_field_submitter', 'embed_field_reason_name', 'embed_field_reason', 'embed_footer',
       ].map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join(''))}
-      ${mnmDetails('Admin buttons', ['btn_approve', 'btn_reject', 'btn_pending', 'btn_add_to_poll', 'btn_delete']
-        .map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join('') + ['movie_approve', 'movie_reject', 'movie_pending', 'movie_add_poll', 'movie_delete'].map((k) => mnmEmojiRow(k)).join(''))}
+      ${mnmDetails('Admin buttons', ['btn_approve', 'btn_reject', 'btn_pending', 'btn_delete']
+        .map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join('') + ['movie_approve', 'movie_reject', 'movie_pending', 'movie_delete'].map((k) => mnmEmojiRow(k)).join(''))}
       ${mnmDetails('Admin colors', mnmColorRow('color.movie_suggestion'))}
     `)
-    + mnmPanel('🎨 Preview', `<div class="btn-row"><button class="btn-secondary" onclick="mnmPreviewSuggestion()">🖼️ Preview Suggestion DM</button></div>`)
+    + mnmPanel('🎨 Preview', `<div class="btn-row">
+      <button class="btn-secondary" onclick="mnmPreviewSuggestion()">🖼️ Preview Suggestion DM</button>
+      <button class="btn-secondary" onclick="mnmPreviewSuggestionEmbed()">📄 Preview Suggestion Embed</button>
+      <button class="btn-secondary" onclick="mnmPreviewAttendance()">⚠️ Preview Attendance Notice</button>
+    </div>`)
     + mnmPanel(`📥 Suggestions (${list.length})${list.length ? ` · ⏳ ${list.filter((x) => x.status === 'pending').length} · ✅ ${list.filter((x) => x.status === 'approved').length} · ❌ ${list.filter((x) => x.status === 'rejected').length}` : ''}`, list.length === 0 ? '<div class="empty">لا توجد اقتراحات بعد.</div>' : `
-      <table class="table"><thead><tr><th>الفيلم</th><th>العضو</th><th>الفئة</th><th>الحالة</th><th>للتصويت</th><th>التاريخ</th><th>إجراءات</th></tr></thead><tbody>
+      <table class="table"><thead><tr><th>الفيلم</th><th>العضو</th><th>الفئة</th><th>الحالة</th><th>التاريخ</th><th>إجراءات</th></tr></thead><tbody>
       ${list.map((x) => `<tr>
-        <td><strong>${mnmEsc(x.movie_name)}</strong>${x.release_year ? ` (${x.release_year})` : ''}${x.poster_url ? '<br><span class="badge muted">poster ✓</span>' : ''}</td>
+        <td><strong>${mnmEsc(x.movie_name)}</strong>${x.reason ? `<br><span class="mnm-vars">${mnmEsc(String(x.reason).slice(0, 140))}</span>` : ''}</td>
         <td><code>${mnmEsc(x.user_id)}</code></td>
         <td>${mnmEsc(mnmCategoryName(x.category_id))}</td>
         <td><span class="badge ${statusBadge(x.status)}">${mnmEsc(x.status)}</span></td>
-        <td>${x.added_to_poll ? '✅' : '—'}</td>
         <td>${formatDate(x.created_at)}</td>
         <td class="mnm-actions">
           <button class="btn-success" title="Approve" onclick="mnmSuggestionAction(${x.id},'approved')">✅</button>
           <button class="btn-danger" title="Reject" onclick="mnmSuggestionAction(${x.id},'rejected')">❌</button>
           <button class="btn-secondary" title="Pending" onclick="mnmSuggestionAction(${x.id},'pending')">⏳</button>
-          <button class="btn-secondary" title="Add to poll" onclick="mnmSuggestionAction(${x.id},'poll')">➕</button>
           <button class="btn-danger" title="Delete" onclick="mnmSuggestionAction(${x.id},'delete')">🗑️</button>
         </td>
       </tr>`).join('')}</tbody></table>`);
@@ -5144,7 +5152,6 @@ async function mnmSuggestionAction(id, action) {
   if (action === 'delete' && !(await confirmModal('تأكيد', 'حذف هذا الاقتراح نهائيًا؟'))) return;
   try {
     if (action === 'delete') await api(`/api/movie-night/suggestions/${id}`, { method: 'DELETE' });
-    else if (action === 'poll') await api(`/api/movie-night/suggestions/${id}/toggle-poll`, { method: 'POST', body: '{}' });
     else await api(`/api/movie-night/suggestions/${id}/status`, { method: 'POST', body: JSON.stringify({ status: action }) });
     toast('✅ تم التحديث', 'success');
     await pageMovieManager();
@@ -5163,6 +5170,7 @@ function mnmTabCategories() {
             <input type="text" data-mnm-cat-name value="${mnmEsc(c.name)}" maxlength="50" placeholder="Category name">
             <input type="text" data-mnm-emoji="${mnmEsc(c.emoji_key)}" value="${mnmEsc(mnmEmojiValue(c.emoji_key))}" placeholder="emoji">
             <span class="mnm-emoji-preview">${mnmEsc(mnmEmojiValue(c.emoji_key))}</span>
+            <input type="color" data-mnm-cat-color value="${mnmEsc(c.color || '#8e8e8e')}" title="Category color">
             <label class="switch"><input type="checkbox" data-mnm-cat-enabled ${c.enabled ? 'checked' : ''}><span class="track"></span></label>
             <button class="btn-secondary" onclick="mnmMoveCategory(${c.id},-1)">↑</button>
             <button class="btn-secondary" onclick="mnmMoveCategory(${c.id},1)">↓</button>
@@ -5209,7 +5217,6 @@ function mnmTabPoll() {
   const p = mnmData.config.poll;
   const minutes = Math.round(p.durationMs / 60000);
   const presets = [60, 180, 360, 720, 1440, 2880];
-  const allPolls = mnmData.polls || [];
   return mnmPanel('🗳️ Poll Settings', `
       ${mnmRow('Poll Channel', mnmChannelSelect('poll.channelId', p.channelId, [0]))}
       ${mnmRow('Poll Announcement Role', mnmRoleSelect('poll.announcementRoleId', p.announcementRoleId))}
@@ -5258,25 +5265,9 @@ function mnmTabPoll() {
       ${mnmTextRow('movie_night.poll.results_announcement')}
       ${mnmDetails('Vote feedback', ['vote_success', 'vote_changed', 'vote_same', 'error_closed', 'error_changes_disabled', 'error_invalid_option', 'error_not_found', 'error_no_channel', 'error_channel_missing', 'error_min_movies', 'error_max_movies'].map((k) => mnmTextRow(`movie_night.poll.${k}`)).join(''))}
     `)
-    + mnmPanel('🎛️ Poll Control', `
-      <div class="btn-row">
-        <button class="btn-primary" onclick="mnmCreatePoll()">🗳️ Create Poll from Approved Suggestions</button>
-        <button class="btn-secondary" onclick="mnmRunPlayground('preview-voting')">👁️ Preview Voting Message</button>
-      </div>
-      ${allPolls.length === 0 ? '<div class="empty" style="margin-top:10px">لا توجد تصويتات بعد.</div>' : `
-        <table class="table" style="margin-top:10px"><thead><tr><th>#</th><th>الحالة</th><th>يغلق</th><th>الخيارات</th><th>النتائج</th><th>إجراءات</th></tr></thead><tbody>
-        ${allPolls.map((x) => `<tr>
-          <td>${x.id}</td>
-          <td><span class="badge ${x.status === 'open' ? 'success' : 'muted'}">${mnmEsc(x.status)}</span></td>
-          <td>${formatDate(x.closes_at)}</td>
-          <td>${(x.options || []).length}</td>
-          <td>${x.resultsHidden ? '🤫 مخفية' : (x.results ? `✅ ${x.results.totalVotes} صوت` : '—')}</td>
-          <td class="mnm-actions">
-            ${x.status === 'open' ? `<button class="btn-danger" onclick="mnmClosePoll(${x.id})">🛑 Close</button>` : ''}
-            ${x.status === 'closed' && x.winner_option_id == null ? `<button class="btn-primary" onclick="mnmRerunRoulette(${x.id})">🎡 Roulette</button>` : ''}
-          </td>
-        </tr>`).join('')}</tbody></table>`}
-    `);
+    + mnmPollBuilderPanel()
+    + mnmPollDraftsPanel()
+    + mnmPollResultsPanel();
 }
 
 function mnmDurationPreset(value) {
@@ -5285,14 +5276,309 @@ function mnmDurationPreset(value) {
   mnmSetDirty(true);
 }
 
-async function mnmCreatePoll() {
-  if (mnmDirty && !(await confirmModal('تأكيد', 'لديك تغييرات غير محفوظة. إنشاء التصويت سيستخدم الإعدادات المحفوظة. متابعة؟'))) return;
-  if (!(await confirmModal('إنشاء تصويت', 'سيتم نشر تصويت حقيقي في قناة التصويت باستخدام الاقتراحات المعتمدة.'))) return;
+function mnmTextValue(key, fallback = '') {
+  return (mnmData.texts || []).find((t) => t.key === key)?.currentValue ?? fallback;
+}
+function mnmColorValue(key, fallback = '#8e8e8e') {
+  return (mnmData.colors || []).find((c) => c.key === key)?.currentValue ?? fallback;
+}
+function mnmPlainChannelSelect(id, value, types) {
+  const list = types ? discordChannels.filter((c) => types.includes(c.type)) : discordChannels;
+  return `<select id="${id}"><option value="">— بدون —</option>${list.map((c) => `<option value="${c.id}" ${c.id === value ? 'selected' : ''}>#${mnmEsc(c.name)}</option>`).join('')}</select>`;
+}
+function mnmPlainRoleSelect(id, value) {
+  return `<select id="${id}"><option value="">— بدون —</option>${discordRoles.map((r) => `<option value="${r.id}" ${r.id === value ? 'selected' : ''}>@${mnmEsc(r.name)}</option>`).join('')}</select>`;
+}
+
+let mnmPollEditingDraftId = null;
+let mnmDragRow = null;
+
+function mnmPollOptionRow(o = {}) {
+  return `<div class="mnm-poll-option-row" draggable="true">
+    <span class="mnm-drag-handle" title="اسحب للترتيب">⠿</span>
+    <span class="mnm-opt-index mnm-cat-index"></span>
+    <input class="mnm-opt-name" placeholder="Movie name" value="${mnmEsc(o.movieName || '')}" maxlength="100">
+    <input class="mnm-opt-year" type="number" min="1888" max="2100" placeholder="Year" value="${o.releaseYear ?? ''}">
+    <input class="mnm-opt-emoji" placeholder="Emoji" value="${mnmEsc(o.emoji || '')}">
+    <input class="mnm-opt-poster" placeholder="Poster URL (optional)" value="${mnmEsc(o.posterUrl || '')}">
+    <button class="btn-danger" onclick="mnmRemovePollOption(this)" title="حذف">✕</button>
+  </div>`;
+}
+
+function mnmPollBuilderPanel() {
+  const cfg = mnmData.config.poll;
+  const minutes = Math.round(cfg.durationMs / 60000);
+  return mnmPanel('🎛️ Custom Poll Builder', `
+    <div class="panel-desc">نظام تصويت مستقل تمامًا: أنت تكتب أسماء الأفلام يدويًا. اقتراحات الأعضاء لا تُضاف تلقائيًا هنا.</div>
+    <div class="form-grid">
+      ${mnmRow('Poll Name (internal)', '<input type="text" id="mnm-poll-name" maxlength="100" placeholder="Friday Movie Vote">')}
+      ${mnmRow('Title', `<input type="text" id="mnm-poll-title" value="${mnmEsc(mnmTextValue('movie_night.poll.title', '## 🎬 Movie Night Vote'))}">`)}
+      ${mnmRow('Description', `<textarea id="mnm-poll-desc" rows="2">${mnmEsc(mnmTextValue('movie_night.poll.description', ''))}</textarea>`)}
+      ${mnmRow('Color', `<input type="color" id="mnm-poll-color" value="${mnmEsc(mnmColorValue('color.movie_poll', '#8e8e8e'))}">`)}
+      ${mnmRow('Thumbnail URL', '<input type="text" id="mnm-poll-thumb" placeholder="https://...">')}
+      ${mnmRow('Main Image URL', '<input type="text" id="mnm-poll-image" placeholder="https://...">')}
+      ${mnmRow('Footer', `<input type="text" id="mnm-poll-footer" value="${mnmEsc(mnmTextValue('movie_night.poll.footer', 'Blade X · Movie Night Vote'))}">`)}
+      ${mnmRow('Author Name', `<input type="text" id="mnm-poll-author" value="${mnmEsc(cfg.authorName || '')}">`)}
+      ${mnmRow('Author Icon URL', '<input type="text" id="mnm-poll-author-icon" placeholder="https://...">', 'يظهر في معاينة Dashboard فقط — Components V2 لا يدعم أيقونة Author.')}
+      ${mnmRow('Footer Icon URL', '<input type="text" id="mnm-poll-footer-icon" placeholder="https://...">', 'يظهر في معاينة Dashboard فقط — Components V2 لا يدعم أيقونة Footer.')}
+      ${mnmRow('Poll Channel', mnmPlainChannelSelect('mnm-poll-channel', cfg.channelId, [0]))}
+      ${mnmRow('Duration', `<select onchange="if(this.value!=='custom' && $('mnm-poll-duration')) $('mnm-poll-duration').value=this.value">
+        ${[60, 180, 360, 720, 1440, 2880].map((m) => `<option value="${m}" ${m === minutes ? 'selected' : ''}>${m / 60} Hour${m > 60 ? 's' : ''}</option>`).join('')}
+        <option value="custom">Custom Duration</option>
+      </select>
+      <input type="number" id="mnm-poll-duration" min="1" max="10080" value="${minutes}"> دقيقة`)}
+      ${mnmRow('Announcement Role', mnmPlainRoleSelect('mnm-poll-announce', cfg.announcementRoleId))}
+      ${mnmRow('Results Role', mnmPlainRoleSelect('mnm-poll-results', cfg.resultsRoleId))}
+      ${mnmRow('Show Timestamp', '<label class="switch"><input type="checkbox" id="mnm-poll-timestamp" checked><span class="track"></span></label>')}
+    </div>
+    <div class="panel-header" style="margin-top:16px"><div class="panel-title" style="font-size:15px">🎬 Poll Options</div>
+      <button class="btn-secondary" onclick="mnmAddPollOption()">➕ Add Option</button>
+    </div>
+    <div class="mnm-poll-options" id="mnm-poll-options">
+      ${Array.from({ length: 4 }, () => mnmPollOptionRow()).join('')}
+    </div>
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn-secondary" onclick="mnmPreviewBuilder()">👁️ Preview Poll</button>
+      <button class="btn-secondary" onclick="mnmSaveDraft()">💾 Save Draft</button>
+      <button class="btn-primary" onclick="mnmStartPoll()">🚀 Start Voting</button>
+      <button class="btn-danger" onclick="mnmResetBuilder()">↺ Reset</button>
+    </div>
+  `);
+}
+
+function mnmInitPollBuilder() {
+  const list = $('mnm-poll-options');
+  if (!list) return;
+  list.querySelectorAll('.mnm-poll-option-row').forEach((row) => {
+    if (row.dataset.dragBound) return;
+    row.dataset.dragBound = '1';
+    row.addEventListener('dragstart', (e) => {
+      mnmDragRow = row;
+      row.classList.add('dragging');
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
+    row.addEventListener('dragend', () => {
+      row.classList.remove('dragging');
+      mnmDragRow = null;
+      mnmRenumberPollOptions();
+    });
+    row.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!mnmDragRow || mnmDragRow === row) return;
+      const rect = row.getBoundingClientRect();
+      const after = e.clientY - rect.top > rect.height / 2;
+      list.insertBefore(mnmDragRow, after ? row.nextSibling : row);
+    });
+  });
+  mnmRenumberPollOptions();
+}
+
+function mnmRenumberPollOptions() {
+  document.querySelectorAll('#mnm-poll-options .mnm-poll-option-row').forEach((row, i) => {
+    const idx = row.querySelector('.mnm-opt-index');
+    if (idx) idx.textContent = String(i + 1);
+  });
+}
+
+function mnmAddPollOption() {
+  const list = $('mnm-poll-options');
+  if (!list) return;
+  list.insertAdjacentHTML('beforeend', mnmPollOptionRow());
+  mnmInitPollBuilder();
+}
+
+function mnmRemovePollOption(btn) {
+  btn.closest('.mnm-poll-option-row')?.remove();
+  mnmRenumberPollOptions();
+}
+
+function mnmCollectPollOptions() {
+  return [...document.querySelectorAll('#mnm-poll-options .mnm-poll-option-row')]
+    .map((row) => ({
+      movieName: row.querySelector('.mnm-opt-name').value.trim(),
+      releaseYear: Number(row.querySelector('.mnm-opt-year').value) || null,
+      emoji: row.querySelector('.mnm-opt-emoji').value.trim() || null,
+      posterUrl: row.querySelector('.mnm-opt-poster').value.trim() || null,
+    }))
+    .filter((o) => o.movieName.length > 0);
+}
+
+function mnmCollectBuilderPayload() {
+  const design = {
+    title: $('mnm-poll-title')?.value.trim() || null,
+    description: $('mnm-poll-desc')?.value.trim() || null,
+    footer: $('mnm-poll-footer')?.value.trim() || null,
+    authorName: $('mnm-poll-author')?.value.trim() || null,
+    authorIconUrl: $('mnm-poll-author-icon')?.value.trim() || null,
+    footerIconUrl: $('mnm-poll-footer-icon')?.value.trim() || null,
+    color: $('mnm-poll-color')?.value || null,
+    thumbnailUrl: $('mnm-poll-thumb')?.value.trim() || null,
+    imageUrl: $('mnm-poll-image')?.value.trim() || null,
+    showTimestamp: $('mnm-poll-timestamp')?.checked ?? true,
+  };
+  return {
+    design,
+    options: mnmCollectPollOptions(),
+    channelId: $('mnm-poll-channel')?.value || null,
+    durationMs: Math.max(1, Number($('mnm-poll-duration')?.value) || 360) * 60000,
+    announcementRoleId: $('mnm-poll-announce')?.value || null,
+    resultsRoleId: $('mnm-poll-results')?.value || null,
+  };
+}
+
+async function mnmPreviewBuilder() {
   try {
-    const res = await api('/api/movie-night/poll/create', { method: 'POST', body: JSON.stringify({}), timeoutMs: 30000 });
-    toast(`✅ تم إنشاء التصويت #${res.pollId}`, 'success');
+    const payload = mnmCollectBuilderPayload();
+    const res = await api('/api/movie-night/poll/preview', { method: 'POST', body: JSON.stringify(payload) });
+    mnmShowModal('Poll Preview', mnmMockVoting(res));
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function mnmSaveDraft() {
+  const payload = mnmCollectBuilderPayload();
+  const name = ($('mnm-poll-name')?.value ?? '').trim() || payload.design.title || `Poll ${new Date().toLocaleString('ar')}`;
+  try {
+    const res = await api('/api/movie-night/drafts', {
+      method: 'POST',
+      body: JSON.stringify({ id: mnmPollEditingDraftId, name, payload }),
+    });
+    mnmPollEditingDraftId = res.id;
+    toast('✅ تم حفظ المسودة', 'success');
+    await mnmRefreshDrafts();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function mnmLoadDraft(id) {
+  const draft = (mnmData.drafts || []).find((d) => d.id === id);
+  if (!draft) { toast('المسودة غير موجودة', 'error'); return; }
+  let payload;
+  try { payload = JSON.parse(draft.payload); } catch { toast('مسودة تالفة', 'error'); return; }
+  mnmPollEditingDraftId = draft.id;
+  if ($('mnm-poll-name')) $('mnm-poll-name').value = draft.name;
+  const d = payload.design || {};
+  if ($('mnm-poll-title')) $('mnm-poll-title').value = d.title || '';
+  if ($('mnm-poll-desc')) $('mnm-poll-desc').value = d.description || '';
+  if ($('mnm-poll-footer')) $('mnm-poll-footer').value = d.footer || '';
+  if ($('mnm-poll-author')) $('mnm-poll-author').value = d.authorName || '';
+  if ($('mnm-poll-author-icon')) $('mnm-poll-author-icon').value = d.authorIconUrl || '';
+  if ($('mnm-poll-footer-icon')) $('mnm-poll-footer-icon').value = d.footerIconUrl || '';
+  if ($('mnm-poll-color')) $('mnm-poll-color').value = d.color || '#8e8e8e';
+  if ($('mnm-poll-thumb')) $('mnm-poll-thumb').value = d.thumbnailUrl || '';
+  if ($('mnm-poll-image')) $('mnm-poll-image').value = d.imageUrl || '';
+  if ($('mnm-poll-timestamp')) $('mnm-poll-timestamp').checked = d.showTimestamp !== false;
+  if ($('mnm-poll-channel')) $('mnm-poll-channel').value = payload.channelId || '';
+  if ($('mnm-poll-duration')) $('mnm-poll-duration').value = String(Math.max(1, Math.round((payload.durationMs || 3600000) / 60000)));
+  if ($('mnm-poll-announce')) $('mnm-poll-announce').value = payload.announcementRoleId || '';
+  if ($('mnm-poll-results')) $('mnm-poll-results').value = payload.resultsRoleId || '';
+  const list = $('mnm-poll-options');
+  if (list) {
+    list.innerHTML = (payload.options && payload.options.length > 0 ? payload.options : [{}]).map((o) => mnmPollOptionRow(o)).join('');
+    mnmInitPollBuilder();
+  }
+  toast(`تم تحميل المسودة: ${draft.name}`, 'success');
+}
+
+async function mnmDeleteDraft(id) {
+  if (!(await confirmModal('تأكيد', 'حذف هذه المسودة؟'))) return;
+  try {
+    await api(`/api/movie-night/drafts/${id}`, { method: 'DELETE' });
+    if (mnmPollEditingDraftId === id) mnmPollEditingDraftId = null;
+    toast('تم حذف المسودة', 'success');
+    await mnmRefreshDrafts();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function mnmRefreshDrafts() {
+  try {
+    const res = await api('/api/movie-night/drafts');
+    mnmData.drafts = res.drafts || [];
+    const box = $('mnm-poll-drafts-body');
+    if (box) box.innerHTML = mnmDraftsTableHtml();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function mnmDraftsTableHtml() {
+  const drafts = mnmData.drafts || [];
+  if (drafts.length === 0) return '<div class="empty">لا توجد مسودات.</div>';
+  return `<table class="table"><thead><tr><th>الاسم</th><th>آخر تحديث</th><th>إجراءات</th></tr></thead><tbody>
+    ${drafts.map((d) => `<tr>
+      <td><strong>${mnmEsc(d.name)}</strong>${mnmPollEditingDraftId === d.id ? ' <span class="badge success">قيد التعديل</span>' : ''}</td>
+      <td>${formatDate(d.updated_at)}</td>
+      <td class="mnm-actions">
+        <button class="btn-secondary" onclick="mnmLoadDraft(${d.id})">📂 تحميل</button>
+        <button class="btn-danger" onclick="mnmDeleteDraft(${d.id})">🗑️</button>
+      </td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+function mnmPollDraftsPanel() {
+  return mnmPanel(`💾 Poll Drafts (${(mnmData.drafts || []).length})`, `<div id="mnm-poll-drafts-body">${mnmDraftsTableHtml()}</div>`, 'مسودات متعددة لتصويتات مستقبلية دون نشرها.');
+}
+
+async function mnmStartPoll() {
+  const payload = mnmCollectBuilderPayload();
+  if (payload.options.length === 0) { toast('أضف اسم فيلم واحدًا على الأقل', 'error'); return; }
+  if (!(await confirmModal('بدء التصويت', `سيتم نشر تصويت حقيقي بـ ${payload.options.length} فيلم في قناة التصويت الآن. متابعة؟`))) return;
+  try {
+    const res = await api('/api/movie-night/poll/create', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, draftId: mnmPollEditingDraftId }),
+      timeoutMs: 30000,
+    });
+    toast(`✅ تم نشر التصويت #${res.pollId}`, 'success');
+    mnmPollEditingDraftId = null;
     await pageMovieManager();
   } catch (e) { toast(e.message, 'error'); }
+}
+
+async function mnmResetBuilder() {
+  if (!(await confirmModal('تأكيد', 'مسح حقول المحرر الحالية؟'))) return;
+  mnmPollEditingDraftId = null;
+  mnmActiveTab = 'poll';
+  await pageMovieManager();
+}
+
+function mnmPollResultsPanel() {
+  const polls = mnmData.polls || [];
+  if (polls.length === 0) return mnmPanel('📊 Movie Results', '<div class="empty">لا توجد تصويتات منشورة بعد.</div>');
+  return mnmPanel('📊 Movie Results', polls.map((p) => {
+    const closed = p.status === 'closed';
+    const title = p.design?.title || `Poll #${p.id}`;
+    const winner = closed && p.results
+      ? p.results.entries.find((e) => e.optionId === p.winner_option_id) ?? p.results.entries.find((e) => e.isWinner)
+      : null;
+    const resultLines = closed && p.results
+      ? p.results.entries.map((e) => `<div class="mnm-result-line ${e.isWinner ? 'winner' : ''}">${mnmEsc(e.movieName)}${e.releaseYear ? ` (${e.releaseYear})` : ''} — <strong>${e.votes}</strong> votes · ${e.percent}% <span class="mnm-bar">${mnmEsc(e.bar)}</span></div>`).join('')
+      : '';
+    return `<div class="mnm-result-card">
+      <div class="mnm-result-head"><strong>${mnmEsc(title)}</strong> <span class="badge ${closed ? 'muted' : 'success'}">${closed ? 'Closed' : 'Voting Open'}</span></div>
+      <div class="mnm-vars">بدأ: ${formatDate(p.created_at)} · ينتهي: ${formatDate(p.closes_at)}${p.closed_at ? ` · أُغلق: ${formatDate(p.closed_at)}` : ''} · خيارات: ${(p.options || []).length}</div>
+      <div style="margin-top:6px">${closed
+        ? (winner ? `🏆 الفائز: <strong>${mnmEsc(winner.movieName)}</strong> · المشاركون: ${p.results?.totalVotes ?? 0}` : (p.results?.noVotes ? 'No Votes Received' : 'تعادل — لم يُحدد فائز بعد'))
+        : '🤫 Voting Open — النتائج مخفية بالكامل حتى الإغلاق'}${p.tie_event_id ? ' · 🎡 حُسم التعادل بعجلة الحظ' : ''}</div>
+      ${resultLines ? `<div class="mnm-result-lines">${resultLines}</div>` : ''}
+      <div class="btn-row" style="margin-top:8px">
+        ${!closed ? `<button class="btn-danger" onclick="mnmClosePoll(${p.id})">🛑 Close Now</button>` : ''}
+        ${closed && !winner && p.results && !p.results.noVotes ? `<button class="btn-primary" onclick="mnmRerunRoulette(${p.id})">🎡 Run Roulette</button>` : ''}
+      </div>
+    </div>`;
+  }).join(''));
+}
+
+async function mnmUploadImage(fileInput, targetId) {
+  const file = fileInput?.files?.[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { toast('حجم الصورة أكبر من 5MB', 'error'); return; }
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const res = await api('/api/movie-night/upload-image', { method: 'POST', body: JSON.stringify({ dataUrl: reader.result }) });
+      const target = $(targetId);
+      if (target) { target.value = res.url; mnmSetDirty(true); }
+      toast('✅ تم رفع الصورة', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  reader.readAsDataURL(file);
 }
 
 async function mnmClosePoll(id) {
@@ -5375,8 +5661,11 @@ function mnmTabHistory() {
 function mnmTabPlayground() {
   const actions = [
     ['preview-suggestion-dm', '🖼️ Preview Suggestion DM'],
-    ['test-suggestion', '📨 Test Movie Suggestion'],
-    ['preview-voting', '🗳️ Preview Voting Message'],
+    ['preview-suggestion-embed', '📄 Preview Suggestion Embed'],
+    ['test-suggestion-submission', '📨 Test Suggestion Submission'],
+    ['preview-attendance-notice', '⚠️ Preview Attendance Notice'],
+    ['test-category-rotation', '🧭 Test Category Rotation'],
+    ['preview-voting', '🗳️ Preview Poll'],
     ['simulate-vote', '✅ Simulate Vote'],
     ['simulate-vote-change', '🔁 Simulate Vote Change'],
     ['simulate-expiration', '⏰ Simulate Poll Expiration'],
@@ -5384,7 +5673,6 @@ function mnmTabPlayground() {
     ['preview-final-results', '📊 Preview Final Results'],
     ['simulate-tie', '🤝 Simulate Tie'],
     ['test-roulette', '🎡 Test Movie Roulette'],
-    ['test-category-rotation', '🧭 Test Category Rotation'],
     ['test-save-reload', '💾 Test Save & Reload'],
   ];
   return mnmPanel('🧪 Movie Night Playground / Preview & Simulation', `
@@ -5418,6 +5706,8 @@ function mnmRenderPlaygroundOutput(action, res) {
   let extra = '';
   if (action === 'preview-voting') extra = mnmMockVoting(res);
   if (action === 'preview-suggestion-dm') extra = mnmMockSuggestion(res);
+  if (action === 'preview-suggestion-embed') extra = mnmMockSuggestionEmbed(res);
+  if (action === 'preview-attendance-notice') extra = `<div class="mnm-attendance-box ${res.enabled ? '' : 'disabled'}">${mnmEsc(res.text)}${res.enabled ? '' : '<div class="mnm-vars">(disabled — لن يظهر في الـ Modal)</div>'}</div>`;
   if (action === 'test-roulette' && res.gif) extra = `<div class="mnm-roulette-wrap"><img src="${res.gif}" alt="roulette" class="mnm-roulette-img"></div>`;
   if (action === 'test-roulette' && res.resultImageUrl) extra += `<div class="mnm-roulette-wrap"><img src="${mnmEsc(res.resultImageUrl)}" alt="result" class="mnm-roulette-img" onerror="this.style.display='none'"></div>`;
   if (action === 'test-roulette' && res.soundEnabled) extra += '<div class="hint">🔊 صوت الدوران يُشغَّل في المتصفح عند التفعيل (Discord لا يشغّل الصوت تلقائيًا في الرسائل).</div>';
@@ -5442,7 +5732,7 @@ function mnmMockVoting(res) {
   return `<div class="mnm-discord-mock">
     <div class="mnm-mock-accent"></div>
     <div class="mnm-mock-body">
-      ${res.authorName ? `<div class="mnm-mock-author">${mnmEsc(res.authorName)}</div>` : ''}
+      ${res.authorName ? `<div class="mnm-mock-author">${res.authorIconUrl ? `<img src="${mnmEsc(res.authorIconUrl)}" class="mnm-embed-footer-icon" onerror="this.style.display='none'">` : ''}${mnmEsc(res.authorName)}</div>` : ''}
       <div class="mnm-mock-title">${mnmMiniMarkdown(res.title || '')}</div>
       ${res.thumbnailUrl ? `<img class="mnm-mock-thumb" src="${mnmEsc(res.thumbnailUrl)}" onerror="this.style.display='none'">` : ''}
       <div class="mnm-mock-text">${mnmMiniMarkdown(res.description || '')}</div>
@@ -5450,7 +5740,7 @@ function mnmMockVoting(res) {
       <div class="mnm-mock-muted">${mnmMiniMarkdown(res.hiddenNotice || '')}</div>
       <div class="mnm-mock-muted">${mnmMiniMarkdown(res.closesAt || '')}</div>
       ${res.imageUrl ? `<img class="mnm-mock-image" src="${mnmEsc(res.imageUrl)}" onerror="this.style.display='none'">` : ''}
-      <div class="mnm-mock-footer">${mnmEsc(res.footer || '')}</div>
+      <div class="mnm-mock-footer">${res.footerIconUrl ? `<img src="${mnmEsc(res.footerIconUrl)}" class="mnm-embed-footer-icon" onerror="this.style.display='none'">` : ''}${mnmEsc(res.footer || '')}</div>
       <div class="mnm-mock-buttons">${(res.buttons || []).map((b) => `<span class="mnm-mock-btn">${mnmEsc(b)}</span>`).join('')}</div>
     </div>
   </div>`;
@@ -5466,12 +5756,41 @@ function mnmMockSuggestion(res) {
       <div class="mnm-mock-buttons"><span class="mnm-mock-btn ${String(b.style || '').toLowerCase()}">${mnmEsc(b.emoji || '')} ${mnmEsc(b.label || '')}</span></div>
       <div class="mnm-mock-modal">
         <div class="mnm-mock-modal-title">${mnmEsc(modal.title || '')}</div>
-        ${(modal.fields || []).map((f) => `<div class="mnm-mock-field"><label>${mnmEsc(f.label)}${f.required ? ' *' : ''}</label><div class="mnm-mock-input">${mnmEsc(f.placeholder || '')}</div></div>`).join('')}
+        ${modal.attendanceNotice ? `<div class="mnm-mock-notice">${mnmEsc(modal.attendanceNotice)}</div>` : ''}
+        ${(modal.fields || []).map((f) => `<div class="mnm-mock-field"><label>${mnmEsc(f.label)}${f.required ? ' *' : ''}</label><div class="mnm-mock-input ${f.style === 'paragraph' ? 'paragraph' : ''}">${mnmEsc(f.placeholder || '')}</div></div>`).join('')}
       </div>
-      <div class="mnm-mock-text" style="margin-top:10px">${(res.lines || []).map((l) => mnmMiniMarkdown(l)).join('<br>')}</div>
       <div class="mnm-mock-muted">${mnmEsc(res.note || '')}</div>
     </div>
   </div>`;
+}
+
+function mnmMockSuggestionEmbed(res) {
+  const e = res.embed || {};
+  const color = typeof e.color === 'number' ? `#${e.color.toString(16).padStart(6, '0')}` : '#8e8e8e';
+  return `<div class="mnm-discord-embed" style="border-left-color:${color}">
+    <div class="mnm-embed-inner">
+      ${e.thumbnail?.url ? `<img class="mnm-embed-thumb" src="${mnmEsc(e.thumbnail.url)}" onerror="this.style.display='none'">` : ''}
+      <div class="mnm-embed-title">${mnmEsc(e.title || '')}</div>
+      ${e.description ? `<div class="mnm-embed-desc">${mnmEsc(e.description)}</div>` : ''}
+      ${(e.fields || []).map((f) => `<div class="mnm-embed-field"><div class="mnm-embed-field-name">${mnmEsc(f.name)}</div><div class="mnm-embed-field-value">${mnmMiniMarkdown(f.value)}</div></div>`).join('')}
+      ${e.image?.url ? `<img class="mnm-mock-image" src="${mnmEsc(e.image.url)}" onerror="this.style.display='none'">` : ''}
+      <div class="mnm-embed-footer">${e.footer?.icon_url ? `<img src="${mnmEsc(e.footer.icon_url)}" class="mnm-embed-footer-icon" onerror="this.style.display='none'">` : ''}${mnmEsc(e.footer?.text || '')}</div>
+    </div>
+  </div>`;
+}
+
+async function mnmPreviewSuggestionEmbed() {
+  try {
+    const res = await api('/api/movie-night/playground/preview-suggestion-embed', { method: 'POST', body: '{}' });
+    mnmShowModal('Preview Suggestion Embed', mnmMockSuggestionEmbed(res));
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function mnmPreviewAttendance() {
+  try {
+    const res = await api('/api/movie-night/playground/preview-attendance-notice', { method: 'POST', body: '{}' });
+    mnmShowModal('Preview Attendance Notice', `<div class="mnm-attendance-box ${res.enabled ? '' : 'disabled'}">${mnmEsc(res.text)}${res.enabled ? '' : '<div class="mnm-vars">(disabled — لن يظهر في الـ Modal)</div>'}</div>`);
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 async function mnmPreviewSuggestion() {

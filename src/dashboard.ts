@@ -47,7 +47,7 @@ const app = express();
 app.set('trust proxy', 1);
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({ limit: '5mb' }));
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -174,6 +174,7 @@ app.use(
 
 app.use(express.static(path.resolve('public')));
 app.use('/assets', express.static(path.resolve('assets')));
+app.use('/movie-night-media', express.static(path.resolve('data/movie-night-images')));
 
 // ============================================================
 // Text registry cache

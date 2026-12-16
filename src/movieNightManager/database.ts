@@ -5,7 +5,7 @@
 import { dbClient } from '../database.js';
 import { config } from '../config.js';
 import type {
-  MovieCategory, MovieCategoryState, MoviePoll, MoviePollOption, MovieSuggestion,
+  MovieCategory, MovieCategoryState, MoviePoll, MoviePollDraft, MoviePollOption, MovieSuggestion,
   MovieTieEvent, MovieVote, SuggestionStatus,
 } from './types.js';
 
@@ -15,7 +15,7 @@ const asStr = (v: unknown): string | null => (v === null || v === undefined ? nu
 const asNum = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v));
 
 function mapCategory(r: RawRow): MovieCategory {
-  return { id: Number(r.id), name: String(r.name), emoji_key: String(r.emoji_key ?? 'movie'), sort_order: Number(r.sort_order ?? 0), enabled: Number(r.enabled ?? 1) };
+  return { id: Number(r.id), name: String(r.name), emoji_key: String(r.emoji_key ?? 'movie'), color: String(r.color ?? '#8e8e8e'), sort_order: Number(r.sort_order ?? 0), enabled: Number(r.enabled ?? 1) };
 }
 function mapState(r: RawRow): MovieCategoryState {
   return {
@@ -37,6 +37,10 @@ function mapSuggestion(r: RawRow): MovieSuggestion {
   };
 }
 function mapPoll(r: RawRow): MoviePoll {
+  let design: import('./types.js').PollDesign | null = null;
+  if (r.design_json) {
+    try { design = JSON.parse(String(r.design_json)); } catch { design = null; }
+  }
   return {
     id: Number(r.id), guild_id: String(r.guild_id), session_id: asNum(r.session_id),
     channel_id: String(r.channel_id), message_id: asStr(r.message_id),
@@ -45,6 +49,7 @@ function mapPoll(r: RawRow): MoviePoll {
     winner_option_id: asNum(r.winner_option_id), tie_event_id: asNum(r.tie_event_id),
     is_test: Number(r.is_test ?? 0), created_by: asStr(r.created_by),
     announcement_role_id: asStr(r.announcement_role_id), results_role_id: asStr(r.results_role_id),
+    design,
   };
 }
 function mapOption(r: RawRow): MoviePollOption {
@@ -52,7 +57,7 @@ function mapOption(r: RawRow): MoviePollOption {
     id: Number(r.id), poll_id: Number(r.poll_id), suggestion_id: asNum(r.suggestion_id),
     position: Number(r.position), movie_name: String(r.movie_name), movie_key: String(r.movie_key),
     release_year: asNum(r.release_year), poster_url: asStr(r.poster_url), trailer_url: asStr(r.trailer_url),
-    final_votes: asNum(r.final_votes),
+    emoji: asStr(r.emoji), final_votes: asNum(r.final_votes),
   };
 }
 function mapTieEvent(r: RawRow): MovieTieEvent {
@@ -65,11 +70,12 @@ function mapTieEvent(r: RawRow): MovieTieEvent {
   };
 }
 
-const DEFAULT_CATEGORIES: Array<{ name: string; emoji_key: string }> = [  { name: 'Horror', emoji_key: 'category_horror' },
-  { name: 'Action', emoji_key: 'category_action' },
-  { name: 'Comedy', emoji_key: 'category_comedy' },
-  { name: 'Science Fiction', emoji_key: 'category_scifi' },
-  { name: 'Adventure', emoji_key: 'category_adventure' },
+const DEFAULT_CATEGORIES: Array<{ name: string; emoji_key: string; color: string }> = [
+  { name: 'Horror', emoji_key: 'category_horror', color: '#8e8e8e' },
+  { name: 'Action', emoji_key: 'category_action', color: '#c3c3c3' },
+  { name: 'Comedy', emoji_key: 'category_comedy', color: '#ffffff' },
+  { name: 'Science Fiction', emoji_key: 'category_scifi', color: '#2a2a2a' },
+  { name: 'Adventure', emoji_key: 'category_adventure', color: '#8e8e8e' },
 ];
 
 // ============================================================
@@ -88,6 +94,7 @@ export async function initMovieManagerDatabase(): Promise<void> {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       emoji_key TEXT NOT NULL DEFAULT 'movie',
+      color TEXT DEFAULT '#8e8e8e',
       sort_order INTEGER NOT NULL DEFAULT 0,
       enabled INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL,
@@ -144,7 +151,8 @@ export async function initMovieManagerDatabase(): Promise<void> {
       announcement_role_id TEXT,
       results_role_id TEXT,
       announcement_message_id TEXT,
-      results_message_id TEXT
+      results_message_id TEXT,
+      design_json TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_movie_polls_status ON movie_polls(guild_id, status, closes_at);
     CREATE TABLE IF NOT EXISTS movie_poll_options (
@@ -157,6 +165,7 @@ export async function initMovieManagerDatabase(): Promise<void> {
       release_year INTEGER,
       poster_url TEXT,
       trailer_url TEXT,
+      emoji TEXT,
       final_votes INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_movie_poll_options_poll ON movie_poll_options(poll_id, position);
@@ -198,19 +207,31 @@ export async function initMovieManagerDatabase(): Promise<void> {
       created_at INTEGER NOT NULL,
       UNIQUE(poll_id, event_type)
     );
+    CREATE TABLE IF NOT EXISTS movie_poll_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Keep migrations forward-compatible for databases created by earlier builds.
   await ensureColumn('movie_polls', 'announcement_message_id', 'TEXT');
   await ensureColumn('movie_polls', 'results_message_id', 'TEXT');
+  await ensureColumn('movie_polls', 'design_json', 'TEXT');
+  await ensureColumn('movie_poll_options', 'emoji', 'TEXT');
+  await ensureColumn('movie_categories', 'color', "TEXT DEFAULT '#8e8e8e'");
 
   const count = await dbClient.execute('SELECT COUNT(*) AS c FROM movie_categories');
   const total = Number(count.rows[0]?.c ?? 0);
   if (total === 0) {
     const now = Date.now();
     const stmts = DEFAULT_CATEGORIES.map((c, i) => ({
-      sql: 'INSERT INTO movie_categories (name, emoji_key, sort_order, enabled, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)',
-      args: [c.name, c.emoji_key, i, now, now],
+      sql: 'INSERT INTO movie_categories (name, emoji_key, color, sort_order, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
+      args: [c.name, c.emoji_key, c.color, i, now, now],
     }));
     await dbClient.batch(stmts, 'write');
   }
@@ -242,7 +263,7 @@ export async function getMovieCategory(id: number | null): Promise<MovieCategory
 }
 
 /** Atomically replace the category list (names, emoji keys, order, enabled). */
-export async function saveMovieCategories(list: Array<{ id?: number; name: string; emoji_key: string; enabled: number }>): Promise<MovieCategory[]> {
+export async function saveMovieCategories(list: Array<{ id?: number; name: string; emoji_key: string; color?: string; enabled: number }>): Promise<MovieCategory[]> {
   const now = Date.now();
   const existing = await getMovieCategories();
   const keepIds = new Set(list.map((c) => c.id).filter((id): id is number => typeof id === 'number'));
@@ -252,9 +273,9 @@ export async function saveMovieCategories(list: Array<{ id?: number; name: strin
   }
   list.forEach((c, i) => {
     if (typeof c.id === 'number' && existing.some((e) => e.id === c.id)) {
-      stmts.push({ sql: 'UPDATE movie_categories SET name = ?, emoji_key = ?, sort_order = ?, enabled = ?, updated_at = ? WHERE id = ?', args: [c.name, c.emoji_key, i, c.enabled, now, c.id] });
+      stmts.push({ sql: 'UPDATE movie_categories SET name = ?, emoji_key = ?, color = ?, sort_order = ?, enabled = ?, updated_at = ? WHERE id = ?', args: [c.name, c.emoji_key, c.color ?? '#8e8e8e', i, c.enabled, now, c.id] });
     } else {
-      stmts.push({ sql: 'INSERT INTO movie_categories (name, emoji_key, sort_order, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', args: [c.name, c.emoji_key, i, c.enabled, now, now] });
+      stmts.push({ sql: 'INSERT INTO movie_categories (name, emoji_key, color, sort_order, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', args: [c.name, c.emoji_key, c.color ?? '#8e8e8e', i, c.enabled, now, now] });
     }
   });
   if (stmts.length > 0) await dbClient.batch(stmts, 'write');
@@ -393,22 +414,23 @@ export async function deleteMovieSuggestion(id: number): Promise<void> {
 export async function createMoviePoll(data: {
   session_id: number | null; channel_id: string; closes_at: number; created_by: string | null;
   announcement_role_id: string | null; results_role_id: string | null; is_test?: boolean;
-}, options: Array<{ suggestion_id: number | null; movie_name: string; movie_key: string; release_year: number | null; poster_url: string | null; trailer_url: string | null }>): Promise<number> {
+  design_json?: string | null;
+}, options: Array<{ suggestion_id: number | null; movie_name: string; movie_key: string; release_year: number | null; poster_url: string | null; trailer_url: string | null; emoji?: string | null }>): Promise<number> {
   const now = Date.now();
   const stmts: Array<{ sql: string; args: Array<string | number | null> }> = [
     {
-      sql: `INSERT INTO movie_polls (guild_id, session_id, channel_id, status, created_at, closes_at, is_test, created_by, announcement_role_id, results_role_id)
-            VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
-      args: [config.guildId, data.session_id, data.channel_id, now, data.closes_at, data.is_test ? 1 : 0, data.created_by, data.announcement_role_id, data.results_role_id],
+      sql: `INSERT INTO movie_polls (guild_id, session_id, channel_id, status, created_at, closes_at, is_test, created_by, announcement_role_id, results_role_id, design_json)
+            VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
+      args: [config.guildId, data.session_id, data.channel_id, now, data.closes_at, data.is_test ? 1 : 0, data.created_by, data.announcement_role_id, data.results_role_id, data.design_json ?? null],
     },
   ];
   options.forEach((o, i) => {
     stmts.push({
       // MAX(id) is the poll inserted above inside this same write transaction.
       // last_insert_rowid() cannot be used per option: it changes after each option insert.
-      sql: `INSERT INTO movie_poll_options (poll_id, suggestion_id, position, movie_name, movie_key, release_year, poster_url, trailer_url)
-            VALUES ((SELECT MAX(id) FROM movie_polls), ?, ?, ?, ?, ?, ?, ?)`,
-      args: [o.suggestion_id, i, o.movie_name, o.movie_key, o.release_year, o.poster_url, o.trailer_url],
+      sql: `INSERT INTO movie_poll_options (poll_id, suggestion_id, position, movie_name, movie_key, release_year, poster_url, trailer_url, emoji)
+            VALUES ((SELECT MAX(id) FROM movie_polls), ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [o.suggestion_id, i, o.movie_name, o.movie_key, o.release_year, o.poster_url, o.trailer_url, o.emoji ?? null],
     });
   });
   const results = await dbClient.batch(stmts, 'write');
@@ -544,6 +566,41 @@ export async function claimMoviePollEvent(pollId: number, eventType: string, det
 export async function hasMoviePollEvent(pollId: number, eventType: string): Promise<boolean> {
   const res = await dbClient.execute({ sql: 'SELECT 1 FROM movie_poll_events WHERE poll_id = ? AND event_type = ?', args: [pollId, eventType] });
   return res.rows.length > 0;
+}
+
+// ============================================================
+// Poll drafts (independent from member suggestions)
+// ============================================================
+export async function listMoviePollDrafts(): Promise<MoviePollDraft[]> {
+  const res = await dbClient.execute({ sql: 'SELECT * FROM movie_poll_drafts WHERE guild_id = ? ORDER BY updated_at DESC', args: [config.guildId] });
+  return res.rows.map((r) => ({
+    id: Number(r.id), guild_id: String(r.guild_id), name: String(r.name), payload: String(r.payload),
+    created_by: asStr(r.created_by), created_at: Number(r.created_at), updated_at: Number(r.updated_at),
+  }));
+}
+
+export async function getMoviePollDraft(id: number): Promise<MoviePollDraft | undefined> {
+  const res = await dbClient.execute({ sql: 'SELECT * FROM movie_poll_drafts WHERE id = ? AND guild_id = ?', args: [id, config.guildId] });
+  const r = res.rows[0];
+  if (!r) return undefined;
+  return { id: Number(r.id), guild_id: String(r.guild_id), name: String(r.name), payload: String(r.payload), created_by: asStr(r.created_by), created_at: Number(r.created_at), updated_at: Number(r.updated_at) };
+}
+
+export async function saveMoviePollDraft(data: { id?: number | null; name: string; payload: string; createdBy: string | null }): Promise<number> {
+  const now = Date.now();
+  if (data.id) {
+    await dbClient.execute({ sql: 'UPDATE movie_poll_drafts SET name = ?, payload = ?, updated_at = ? WHERE id = ? AND guild_id = ?', args: [data.name, data.payload, now, data.id, config.guildId] });
+    return data.id;
+  }
+  const res = await dbClient.execute({
+    sql: 'INSERT INTO movie_poll_drafts (guild_id, name, payload, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    args: [config.guildId, data.name, data.payload, data.createdBy, now, now],
+  });
+  return Number(res.lastInsertRowid);
+}
+
+export async function deleteMoviePollDraft(id: number): Promise<void> {
+  await dbClient.execute({ sql: 'DELETE FROM movie_poll_drafts WHERE id = ? AND guild_id = ?', args: [id, config.guildId] });
 }
 
 // ============================================================

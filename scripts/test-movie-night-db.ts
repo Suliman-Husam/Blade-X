@@ -44,6 +44,7 @@ async function main(): Promise<void> {
   section('Migrations');
   const cats = await db.getMovieCategories();
   eq('seeded 5 categories', cats.map((c) => c.name), ['Horror', 'Action', 'Comedy', 'Science Fiction', 'Adventure']);
+  eq('seeded category colors', cats.map((c) => c.color), ['#8e8e8e', '#c3c3c3', '#ffffff', '#2a2a2a', '#8e8e8e']);
   await db.initMovieManagerDatabase(); // idempotent re-run
   eq('re-run does not duplicate categories', (await db.getMovieCategories()).length, 5);
 
@@ -154,6 +155,25 @@ async function main(): Promise<void> {
   eq('tie movies persisted', JSON.parse(tie?.tied_movies ?? '[]'), ['Interstellar', 'Dune']);
   check('animation state persisted', (tie?.animation_state ?? '').includes('completedAt'));
   eq('test ties excluded from list', (await db.listMovieTieEvents(10, false)).length, 1);
+
+  section('Poll design + option emoji');
+  const designedPollId = await db.createMoviePoll(
+    { session_id: null, channel_id: '123456789012345678', closes_at: Date.now() + 60_000, created_by: 'admin', announcement_role_id: null, results_role_id: null, design_json: JSON.stringify({ title: '## Custom Poll', color: '#c3c3c3' }) },
+    [{ suggestion_id: null, movie_name: 'Arrival', movie_key: 'arrival', release_year: 2016, poster_url: null, trailer_url: null, emoji: '🔥' }],
+  );
+  const designedPoll = await db.getMoviePoll(designedPollId);
+  eq('poll design persisted', designedPoll?.design?.title, '## Custom Poll');
+  eq('poll design color persisted', designedPoll?.design?.color, '#c3c3c3');
+  eq('option emoji persisted', (await db.getMoviePollOptions(designedPollId))[0]?.emoji, '🔥');
+
+  section('Poll drafts');
+  const draftId = await db.saveMoviePollDraft({ name: 'Draft A', payload: JSON.stringify({ options: [{ movieName: 'X' }] }), createdBy: 'admin' });
+  check('draft created', draftId > 0);
+  eq('draft listed', (await db.listMoviePollDrafts()).length, 1);
+  await db.saveMoviePollDraft({ id: draftId, name: 'Draft A2', payload: JSON.stringify({ options: [] }), createdBy: 'admin' });
+  eq('draft updated', (await db.getMoviePollDraft(draftId))?.name, 'Draft A2');
+  await db.deleteMoviePollDraft(draftId);
+  eq('draft deleted', (await db.listMoviePollDrafts()).length, 0);
 
   section('History');
   await createMovieSession('Interstellar', null, null, 'admin');

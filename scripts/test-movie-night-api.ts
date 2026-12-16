@@ -80,11 +80,11 @@ async function main(): Promise<void> {
     emojis: { movie_poll: '🎟️' },
     colors: { 'color.movie_poll': '#c3c3c3' },
     categories: [
-      { id: cats[4].id, name: 'Adventure+', emoji_key: 'category_adventure', enabled: 1 },
-      { id: cats[0].id, name: 'Horror+', emoji_key: 'category_horror', enabled: 1 },
-      { id: cats[1].id, name: 'Action+', emoji_key: 'category_action', enabled: 1 },
-      { id: cats[2].id, name: 'Comedy+', emoji_key: 'category_comedy', enabled: 1 },
-      { id: cats[3].id, name: 'Sci-Fi+', emoji_key: 'category_scifi', enabled: 1 },
+      { id: cats[4].id, name: 'Adventure+', emoji_key: 'category_adventure', color: '#c3c3c3', enabled: 1 },
+      { id: cats[0].id, name: 'Horror+', emoji_key: 'category_horror', color: '#8e8e8e', enabled: 1 },
+      { id: cats[1].id, name: 'Action+', emoji_key: 'category_action', color: '#ffffff', enabled: 1 },
+      { id: cats[2].id, name: 'Comedy+', emoji_key: 'category_comedy', color: '#2a2a2a', enabled: 1 },
+      { id: cats[3].id, name: 'Sci-Fi+', emoji_key: 'category_scifi', color: '#8e8e8e', enabled: 1 },
     ],
     currentId: cats[4].id,
     nextId: cats[0].id,
@@ -97,6 +97,7 @@ async function main(): Promise<void> {
   check('emoji persisted', snap2.body.emojis?.find((e: any) => e.key === 'movie_poll')?.value === '🎟️');
   check('color persisted', snap2.body.colors?.find((c: any) => c.key === 'color.movie_poll')?.currentValue === '#c3c3c3');
   check('category rename persisted', snap2.body.categories?.[0]?.name === 'Adventure+');
+  check('category color persisted', snap2.body.categories?.[0]?.color === '#c3c3c3');
   check('category order persisted', snap2.body.categories?.map((c: any) => c.name).join(',') === 'Adventure+,Horror+,Action+,Comedy+,Sci-Fi+');
   check('category state persisted', snap2.body.categoryState?.current_category_id === cats[4].id && snap2.body.categoryState?.next_category_id === cats[0].id);
 
@@ -115,7 +116,21 @@ async function main(): Promise<void> {
   const previewDm = await run('preview-suggestion-dm');
   check('preview suggestion DM ok', previewDm.ok === true);
   check('preview button shows next category', String(previewDm.button?.label ?? '').includes('Horror+'));
-  check('preview modal has 5 fields', previewDm.modal?.fields?.length === 5);
+  check('preview modal has exactly 2 fields', previewDm.modal?.fields?.length === 2);
+  check('preview modal has attendance notice', typeof previewDm.modal?.attendanceNotice === 'string' && previewDm.modal.attendanceNotice.length > 0);
+  const embedPreview = await run('preview-suggestion-embed');
+  check('preview suggestion embed ok', embedPreview.ok === true && !!embedPreview.embed?.title);
+  check('embed contains real member mention', JSON.stringify(embedPreview.embed?.fields ?? []).includes('<@123456789012345678>'));
+  const noticePreview = await run('preview-attendance-notice');
+  check('preview attendance notice ok', noticePreview.ok === true && typeof noticePreview.text === 'string' && noticePreview.enabled === true);
+  const pollPreview = await post('/api/movie-night/poll/preview', {
+    options: [{ movieName: 'Arrival', releaseYear: 2016 }, { movieName: 'Dune', releaseYear: 2021 }],
+    design: { title: '## Test Poll', description: 'A preview' },
+    durationMs: 3600_000,
+  });
+  check('poll builder preview ok', pollPreview.body.ok === true && pollPreview.body.options?.length === 2);
+  check('poll builder preview uses custom title', pollPreview.body.title === '## Test Poll');
+  check('poll builder preview shows countdown', String(pollPreview.body.closesAt ?? '').includes('<t:'));
   const previewVote = await run('preview-voting');
   check('preview voting ok', previewVote.ok === true && previewVote.options?.length === 4);
   check('preview voting hides results', String(previewVote.hiddenNotice ?? '').length > 0 && !('votes' in previewVote));
@@ -130,7 +145,7 @@ async function main(): Promise<void> {
   const finalRes = await run('preview-final-results');
   check('preview final results ok', finalRes.ok === true && finalRes.lines?.length === 4);
   const tie = await run('simulate-tie');
-  check('simulate tie detects tie', tie.ok === true && tie.tie === true && tie.tied?.length === 2);
+  check('simulate tie detects tie', tie.ok === true && tie.twoWay?.tie === true && tie.threeWay?.tie === true && tie.threeWay?.tied?.length === 3);
   const roulette = await run('test-roulette');
   check('roulette backend ok', roulette.ok === true && roulette.matches === true && roulette.verified === true);
   check('roulette gif returned', String(roulette.gif ?? '').startsWith('data:image/gif;base64,'));
@@ -140,13 +155,23 @@ async function main(): Promise<void> {
   check('save & reload roundtrip ok', roundtrip.ok === true && (roundtrip.mismatches ?? []).length === 0);
 
   section('Suggestion management endpoints');
-  const sid = await createMovieSuggestion({ session_id: null, category_id: cats[0].id, user_id: 'u1', movie_name: 'Arrival', movie_key: 'arrival', release_year: 2016, poster_url: null, trailer_url: null, reason: null });
+  const sid = await createMovieSuggestion({ session_id: null, category_id: cats[0].id, user_id: 'u1', movie_name: 'Arrival', movie_key: 'arrival', release_year: null, poster_url: null, trailer_url: null, reason: 'great' });
   const approved = await post(`/api/movie-night/suggestions/${sid}/status`, { status: 'approved' });
   check('approve suggestion', approved.body.ok === true && approved.body.suggestion?.status === 'approved');
-  const toggled = await post(`/api/movie-night/suggestions/${sid}/toggle-poll`, {});
-  check('add suggestion to poll list', toggled.body.ok === true && toggled.body.suggestion?.added_to_poll === 1);
+  const rejected = await post(`/api/movie-night/suggestions/${sid}/status`, { status: 'rejected' });
+  check('reject suggestion', rejected.body.ok === true && rejected.body.suggestion?.status === 'rejected');
   const removed = await del(`/api/movie-night/suggestions/${sid}`);
   check('delete suggestion', removed.body.ok === true && (await getMovieSuggestion(sid)) === undefined);
+
+  section('Poll drafts API');
+  const draftSave = await post('/api/movie-night/drafts', { name: 'API Draft', payload: { design: { title: 'Draft' }, options: [{ movieName: 'Arrival' }] } });
+  check('draft saved', draftSave.status === 200 && draftSave.body.id > 0);
+  const draftsList = await get('/api/movie-night/drafts');
+  check('draft listed', draftsList.body.drafts?.some((d: any) => d.id === draftSave.body.id));
+  const draftGet = await get(`/api/movie-night/drafts/${draftSave.body.id}`);
+  check('draft payload roundtrip', JSON.parse(draftGet.body.draft?.payload ?? '{}').options?.[0]?.movieName === 'Arrival');
+  const draftDel = await del(`/api/movie-night/drafts/${draftSave.body.id}`);
+  check('draft deleted', draftDel.body.ok === true && (await get('/api/movie-night/drafts')).body.drafts?.length === 0);
 
   section('Poll creation needs a ready Discord client');
   const pollCreate = await post('/api/movie-night/poll/create', {});

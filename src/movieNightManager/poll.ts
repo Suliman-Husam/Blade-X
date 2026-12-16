@@ -12,7 +12,7 @@ import { getText } from '../textRegistry.js';
 import { getEmoji } from '../emojiRegistry.js';
 import { getColor } from '../textRegistry.js';
 import { getMovieManagerConfig } from './config.js';
-import { isValidHttpUrl, computePollResults, type RandomIntFn } from './logic.js';
+import { isValidHttpUrl, computePollResults, normalizeMovieKey, type RandomIntFn } from './logic.js';
 import {
   getMoviePoll, getMoviePollOptions, getMoviePollVotes, getMovieVote,
   saveMovieVote, markMoviePollClosed, setMoviePollOptionVotes, setMoviePollWinner,
@@ -29,11 +29,16 @@ import type { MoviePoll, MoviePollOption, PollResults } from './types.js';
 export function parseTimestamp(ms: number): string { return `<t:${Math.floor(ms / 1000)}:R>`; }
 export function parseFullTimestamp(ms: number): string { return `<t:${Math.floor(ms / 1000)}:f>`; }
 
-function optionEmoji(index: number): string {
+function optionEmoji(index: number, option?: MoviePollOption | null): string {
+  if (option?.emoji && option.emoji.trim()) return option.emoji.trim();
   return getEmoji(`poll_option_${index + 1}`, getEmoji('movie_poll', '🗳️'));
 }
 
-function pollAccent(): number { return getColor('color.movie_poll', 0x8e8e8e); }
+function pollAccent(poll?: MoviePoll | null): number {
+  const designColor = poll?.design?.color;
+  if (designColor && /^#[0-9a-fA-F]{6}$/.test(designColor)) return parseInt(designColor.slice(1), 16);
+  return getColor('color.movie_poll', 0x8e8e8e);
+}
 
 function addImageSection(container: ContainerBuilder, text: string, thumbnailUrl: string | null): void {
   if (thumbnailUrl && isValidHttpUrl(thumbnailUrl)) {
@@ -100,30 +105,32 @@ function addOptionLine(container: ContainerBuilder, text: string, thumbnailUrl: 
 
 export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], render: PollRenderPhase): ContainerBuilder {
   const cfg = getMovieManagerConfig();
+  const design = poll.design ?? {};
   const container = new ContainerBuilder();
-  container.setAccentColor(pollAccent());
+  container.setAccentColor(pollAccent(poll));
 
   if (render.announcementMention) {
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(render.announcementMention));
   }
 
-  if (cfg.poll.authorName) {
+  const authorName = design.authorName ?? cfg.poll.authorName;
+  if (authorName) {
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(getText('movie_night.poll.author', { author: cfg.poll.authorName }, '**{author}**')),
+      new TextDisplayBuilder().setContent(getText('movie_night.poll.author', { author: authorName }, '**{author}**')),
     );
   }
 
-  const title = getText('movie_night.poll.title', {}, '## 🎬 Movie Night Vote');
-  addImageSection(container, title, cfg.poll.thumbnailUrl);
+  const title = design.title || getText('movie_night.poll.title', {}, '## 🎬 Movie Night Vote');
+  addImageSection(container, title, design.thumbnailUrl ?? cfg.poll.thumbnailUrl);
 
-  const desc = getText('movie_night.poll.description', {}, 'صوّتوا للفيلم القادم! التصويت **سري** — النتائج تظهر فقط بعد الإغلاق.');
+  const desc = design.description ?? getText('movie_night.poll.description', {}, 'صوّتوا للفيلم القادم! التصويت **سري** — النتائج تظهر فقط بعد الإغلاق.');
   if (desc) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(desc));
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
 
   if (render.phase === 'open') {
     options.forEach((o, i) => {
       addOptionLine(container, getText('movie_night.poll.option_line', {
-        number: String(i + 1), emoji: optionEmoji(i), movie: o.movie_name, year: optionYear(o),
+        number: String(i + 1), emoji: optionEmoji(i, o), movie: o.movie_name, year: optionYear(o),
       }, '`{number}` {emoji} **{movie}**{year}'), render.disableOptionThumbnails ? null : o.poster_url);
     });
   } else if (render.results) {
@@ -133,7 +140,7 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
       const marker = entry.isWinner && (render.winnerOptionId == null || entry.optionId === render.winnerOptionId) ? getEmoji('movie_winner', '🏆') : '';
       addOptionLine(container, getText('movie_night.poll.result_line', {
         number: String(entry.position + 1),
-        emoji: optionEmoji(Math.max(0, idx)),
+        emoji: optionEmoji(Math.max(0, idx), option),
         movie: entry.movieName,
         year: option ? optionYear(option) : '',
         votes: String(entry.votes),
@@ -180,7 +187,8 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
 
   addFooter(container, 'movie_night.poll.footer', '-# {botName} · Movie Night Vote');
 
-  if (cfg.poll.showTimestamp) {
+  const showTimestamp = design.showTimestamp ?? cfg.poll.showTimestamp;
+  if (showTimestamp) {
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(`-# <t:${Math.floor(poll.created_at / 1000)}:f>`),
     );
@@ -194,13 +202,13 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
         .setCustomId(`mvm:vote:${poll.id}:${o.id}`)
         .setStyle(ButtonStyle.Secondary)
         .setLabel(getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}'));
-      try { btn.setEmoji(optionEmoji(i)); } catch { /* ignore invalid emoji */ }
+      try { btn.setEmoji(optionEmoji(i, o)); } catch { /* ignore invalid emoji */ }
       current.push(btn);
       if (current.length === 5) { rows.push(current); current = []; }
     });
     if (current.length > 0) rows.push(current);
     for (const row of rows) {
-      container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(row) as any);
+      container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(...row) as any);
     }
   } else {
     const rows: ButtonBuilder[][] = [];
@@ -211,7 +219,7 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
         .setStyle(ButtonStyle.Secondary)
         .setLabel(getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}'))
         .setDisabled(true);
-      try { btn.setEmoji(optionEmoji(i)); } catch { /* ignore */ }
+      try { btn.setEmoji(optionEmoji(i, o)); } catch { /* ignore */ }
       current.push(btn);
       if (current.length === 5) { rows.push(current); current = []; }
     });
@@ -223,7 +231,7 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
         .setLabel(getText('movie_night.roulette.button_run', {}, '🎡 تشغيل عجلة الحظ'))]);
     }
     for (const row of rows) {
-      container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(row) as any);
+      container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(...row) as any);
     }
   }
 
@@ -231,20 +239,39 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
 }
 
 // ============================================================
-// Create poll
+// Create poll (manual, admin-defined options only)
 // ============================================================
+export interface ManualPollOptionInput {
+  movieName: string;
+  releaseYear?: number | null;
+  emoji?: string | null;
+  posterUrl?: string | null;
+}
+
 export async function createMoviePollAndSend(client: Client, opts: {
   sessionId: number | null;
-  options: Array<{ suggestionId: number | null; movieName: string; movieKey: string; releaseYear: number | null; posterUrl: string | null; trailerUrl: string | null }>;
+  options: ManualPollOptionInput[];
   channelId?: string | null;
   durationMs?: number;
   createdBy: string | null;
+  design?: import('./types.js').PollDesign | null;
+  announcementRoleId?: string | null;
+  resultsRoleId?: string | null;
 }): Promise<{ ok: true; pollId: number; messageId: string } | { ok: false; error: string }> {
   const cfg = getMovieManagerConfig();
   const channelId = opts.channelId ?? cfg.poll.channelId;
   if (!channelId) return { ok: false, error: getText('movie_night.poll.error_no_channel', {}, '❌ لم تُضبط قناة التصويت.') };
   if (opts.options.length < cfg.poll.minMovies) return { ok: false, error: getText('movie_night.poll.error_min_movies', { min: String(cfg.poll.minMovies) }, '❌ يجب اختيار {min} أفلام على الأقل.') };
   if (opts.options.length > cfg.poll.maxMovies) return { ok: false, error: getText('movie_night.poll.error_max_movies', { max: String(cfg.poll.maxMovies) }, '❌ الحد الأقصى {max} فيلم.') };
+
+  const clean = opts.options.map((o) => ({ ...o, movieName: String(o.movieName ?? '').trim().slice(0, 100) }));
+  if (clean.some((o) => !o.movieName)) return { ok: false, error: getText('movie_night.poll.error_empty_option', {}, '❌ لا يمكن ترك اسم فيلم فارغًا.') };
+  const keys = new Set<string>();
+  for (const o of clean) {
+    const key = normalizeMovieKey(o.movieName);
+    if (keys.has(key)) return { ok: false, error: getText('movie_night.poll.error_duplicate_option', { movie: o.movieName }, '❌ الفيلم مكرر: {movie}') };
+    keys.add(key);
+  }
 
   const guild = client.guilds.cache.get(config.guildId);
   const channel = guild?.channels.cache.get(channelId) as TextChannel | undefined;
@@ -257,15 +284,17 @@ export async function createMoviePollAndSend(client: Client, opts: {
     channel_id: channelId,
     closes_at: closesAt,
     created_by: opts.createdBy,
-    announcement_role_id: cfg.poll.announcementRoleId,
-    results_role_id: cfg.poll.resultsRoleId,
-  }, opts.options.map((o) => ({
-    suggestion_id: o.suggestionId,
+    announcement_role_id: opts.announcementRoleId !== undefined ? opts.announcementRoleId : cfg.poll.announcementRoleId,
+    results_role_id: opts.resultsRoleId !== undefined ? opts.resultsRoleId : cfg.poll.resultsRoleId,
+    design_json: opts.design ? JSON.stringify(opts.design) : null,
+  }, clean.map((o) => ({
+    suggestion_id: null,
     movie_name: o.movieName,
-    movie_key: o.movieKey,
-    release_year: o.releaseYear,
-    poster_url: o.posterUrl,
-    trailer_url: o.trailerUrl,
+    movie_key: normalizeMovieKey(o.movieName),
+    release_year: o.releaseYear ?? null,
+    poster_url: o.posterUrl ?? null,
+    trailer_url: null,
+    emoji: o.emoji ?? null,
   })));
 
   const poll = await getMoviePoll(pollId);
@@ -660,7 +689,7 @@ export async function getPollDashboardView(poll: MoviePoll): Promise<Record<stri
   return {
     id: poll.id, status: poll.status, created_at: poll.created_at, closes_at: poll.closes_at, closed_at: poll.closed_at,
     channel_id: poll.channel_id, message_id: poll.message_id, winner_option_id: poll.winner_option_id,
-    tie_event_id: poll.tie_event_id,
+    tie_event_id: poll.tie_event_id, design: poll.design,
     options: options.map((o) => ({ id: o.id, position: o.position, movie_name: o.movie_name, release_year: o.release_year })),
     resultsHidden: false,
     results,

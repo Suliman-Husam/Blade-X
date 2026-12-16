@@ -9,12 +9,16 @@ export interface SuggestionSettings {
   channelId: string | null;
   testChannelId: string | null;
   maxPerMember: number;
-  requireYear: boolean;
-  requirePoster: boolean;
-  requireTrailer: boolean;
-  requireReason: boolean;
   allowDuplicateAcrossMembers: boolean;
   buttonStyle: ButtonStyleName;
+  attendanceNoticeEnabled: boolean;
+  displayMemberAvatar: boolean;
+  useCategoryColor: boolean;
+  thumbnailUrl: string | null;
+  imageUrl: string | null;
+  footerIconUrl: string | null;
+  embedColor: string;
+  mentionOutside: boolean;
 }
 
 export interface PollSettings {
@@ -68,6 +72,7 @@ export interface MovieCategory {
   id: number;
   name: string;
   emoji_key: string;
+  color: string;
   sort_order: number;
   enabled: number;
 }
@@ -103,6 +108,19 @@ export interface MovieSuggestion {
   decided_by: string | null;
 }
 
+export interface PollDesign {
+  title?: string | null;
+  description?: string | null;
+  footer?: string | null;
+  authorName?: string | null;
+  authorIconUrl?: string | null;
+  footerIconUrl?: string | null;
+  thumbnailUrl?: string | null;
+  imageUrl?: string | null;
+  color?: string | null;
+  showTimestamp?: boolean | null;
+}
+
 export interface MoviePoll {
   id: number;
   guild_id: string;
@@ -119,6 +137,7 @@ export interface MoviePoll {
   created_by: string | null;
   announcement_role_id: string | null;
   results_role_id: string | null;
+  design: PollDesign | null;
 }
 
 export interface MoviePollOption {
@@ -131,7 +150,18 @@ export interface MoviePollOption {
   release_year: number | null;
   poster_url: string | null;
   trailer_url: string | null;
+  emoji: string | null;
   final_votes: number | null;
+}
+
+export interface MoviePollDraft {
+  id: number;
+  guild_id: string;
+  name: string;
+  payload: string;
+  created_by: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface MovieVote {

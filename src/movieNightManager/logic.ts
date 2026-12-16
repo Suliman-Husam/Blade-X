@@ -355,12 +355,16 @@ export function validateMovieManagerConfig(raw: unknown, fallback: MovieManagerC
     channelId: id(s.channelId, clone.suggestions.channelId),
     testChannelId: id(s.testChannelId, clone.suggestions.testChannelId),
     maxPerMember: Math.floor(clampNumber(s.maxPerMember, 0, 25, clone.suggestions.maxPerMember)),
-    requireYear: bool(s.requireYear, clone.suggestions.requireYear),
-    requirePoster: bool(s.requirePoster, clone.suggestions.requirePoster),
-    requireTrailer: bool(s.requireTrailer, clone.suggestions.requireTrailer),
-    requireReason: bool(s.requireReason, clone.suggestions.requireReason),
     allowDuplicateAcrossMembers: bool(s.allowDuplicateAcrossMembers, clone.suggestions.allowDuplicateAcrossMembers),
     buttonStyle: (['Primary', 'Secondary', 'Success', 'Danger'] as const).includes(s.buttonStyle as any) ? s.buttonStyle as any : clone.suggestions.buttonStyle,
+    attendanceNoticeEnabled: bool(s.attendanceNoticeEnabled, clone.suggestions.attendanceNoticeEnabled),
+    displayMemberAvatar: bool(s.displayMemberAvatar, clone.suggestions.displayMemberAvatar),
+    useCategoryColor: bool(s.useCategoryColor, clone.suggestions.useCategoryColor),
+    thumbnailUrl: url(s.thumbnailUrl, clone.suggestions.thumbnailUrl),
+    imageUrl: url(s.imageUrl, clone.suggestions.imageUrl),
+    footerIconUrl: url(s.footerIconUrl, clone.suggestions.footerIconUrl),
+    embedColor: typeof s.embedColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.embedColor) ? s.embedColor : clone.suggestions.embedColor,
+    mentionOutside: bool(s.mentionOutside, clone.suggestions.mentionOutside),
   };
 
   const p = (input.poll ?? {}) as Partial<MovieManagerConfig['poll']>;

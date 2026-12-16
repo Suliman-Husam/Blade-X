@@ -1104,3 +1104,35 @@ button {
 .mnm-roulette-wrap { display: flex; justify-content: center; margin-top: 12px; }
 .mnm-roulette-img { width: min(420px, 100%); border-radius: 12px; border: 1px solid var(--border); background: #1a1a1a; }
 @media (max-width: 700px) { .mnm-category-row { flex-wrap: wrap; } }
+
+/* Movie Night Manager — poll builder, results, embed previews */
+.mnm-poll-options { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.mnm-poll-option-row { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-elev); flex-wrap: wrap; }
+.mnm-poll-option-row.dragging { opacity: .45; border-color: var(--accent); }
+.mnm-poll-option-row input { min-width: 80px; }
+.mnm-poll-option-row .mnm-opt-name { flex: 1.5; }
+.mnm-poll-option-row .mnm-opt-poster { flex: 1.5; }
+.mnm-poll-option-row .mnm-opt-year { width: 92px; }
+.mnm-poll-option-row .mnm-opt-emoji { width: 72px; }
+.mnm-drag-handle { cursor: grab; color: var(--text-mute); font-size: 16px; padding: 0 2px; user-select: none; }
+.mnm-result-card { border: 1px solid var(--border-soft); border-radius: 12px; padding: 14px; margin-bottom: 12px; background: var(--bg-elev); }
+.mnm-result-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+.mnm-result-lines { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.mnm-result-line { font-size: 13px; color: var(--text-dim); }
+.mnm-result-line.winner { color: #fff; font-weight: 700; }
+.mnm-bar { color: var(--text-mute); letter-spacing: -1px; font-family: monospace; }
+.mnm-discord-embed { display: flex; background: #2b2d31; border-radius: 8px; border-left: 5px solid #8e8e8e; margin-top: 12px; max-width: 560px; }
+.mnm-embed-inner { padding: 14px 16px; width: 100%; min-width: 0; position: relative; color: #dbdee1; }
+.mnm-embed-title { color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+.mnm-embed-desc { font-size: 13px; margin-bottom: 8px; }
+.mnm-embed-field { margin-bottom: 8px; }
+.mnm-embed-field-name { color: #fff; font-size: 12.5px; font-weight: 700; margin-bottom: 2px; }
+.mnm-embed-field-value { font-size: 13px; }
+.mnm-embed-footer { display: flex; align-items: center; gap: 6px; color: #949ba4; font-size: 11.5px; margin-top: 10px; }
+.mnm-embed-footer-icon { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+.mnm-embed-thumb { position: absolute; top: 14px; left: 16px; width: 68px; height: 68px; border-radius: 6px; object-fit: cover; }
+.mnm-mock-notice { background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .4); color: #fbbf24; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 12px; }
+.mnm-mock-input.paragraph { min-height: 64px; }
+.mnm-attendance-box { background: rgba(245, 158, 11, .1); border: 1px solid rgba(245, 158, 11, .45); color: #fbbf24; border-radius: 10px; padding: 12px 14px; font-size: 13px; margin-top: 12px; }
+.mnm-attendance-box.disabled { background: rgba(142, 142, 142, .1); border-color: var(--border); color: var(--text-dim); }
+@media (max-width: 800px) { .mnm-poll-option-row { flex-direction: column; align-items: stretch; } .mnm-poll-option-row input { width: 100% !important; } }
