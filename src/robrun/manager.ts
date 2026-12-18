@@ -44,7 +44,7 @@ import {
   getSessionSettlement,
 } from './featuresDatabase.js';
 import { lockRobrunSessionChannels, syncParticipantChannelAccess } from './channels.js';
-import { grantConfiguredAutoJoinRole, releaseAutoJoinRoles } from './autoJoin.js';
+import { grantConfiguredAutoJoinRole, releaseAutoJoinRoles, revokeSessionAutoJoinRoles } from './autoJoin.js';
 import { checkScheduledWipe, runRobrunWipe } from './wipe.js';
 import {
   ROBRUN_DURATION_MS,
@@ -720,6 +720,8 @@ export async function removeParticipantFromDashboard(
   const removed = await removeRobrunParticipant(latest.id, userId);
   if (!removed) return { ok: false, error: 'العضو غير موجود في الجلسة.' };
   const joinedCount = await countRobrunParticipants(latest.id);
+  // Remove the role only if this system granted it; pre-existing roles stay.
+  await revokeSessionAutoJoinRoles(client, latest.id, userId);
   await syncParticipantChannelAccess(client, latest.id, userId, false);
   if (latest.status === 'active') {
     await publishRobrunPanel(client, latest).catch(() => undefined);

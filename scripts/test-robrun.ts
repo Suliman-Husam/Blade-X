@@ -771,9 +771,15 @@ async function main(): Promise<void> {
     assert.equal(roleCacheB.has(roleId), true);
     assert.equal((await featureDb.listAutoJoinGrants(session.id)).some((g) => g.user_id === userB), false, 'pre-existing role is not tracked');
 
-    await autoJoin.releaseAutoJoinRoles(client, session.id);
-    assert.equal(roleCacheA.has(roleId), false);
-    assert.equal(roleCacheB.has(roleId), true, 'pre-existing role survives cleanup');
+    // Removing a participant revokes only the system-granted role.
+    const removeA = await manager.removeParticipantFromDashboard(client, userA);
+    assert.equal(removeA.ok, true, removeA.error);
+    assert.equal(roleCacheA.has(roleId), false, 'granted role is removed with the participant');
+    assert.equal((await featureDb.listAutoJoinGrants(session.id)).some((g) => g.user_id === userA), false);
+
+    const removeB = await manager.removeParticipantFromDashboard(client, userB);
+    assert.equal(removeB.ok, true, removeB.error);
+    assert.equal(roleCacheB.has(roleId), true, 'pre-existing role survives participant removal');
     await robrunDb.endRobrunSession(session.id, 'ended', 'test_cleanup');
   });
 

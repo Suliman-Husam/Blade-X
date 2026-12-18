@@ -81,6 +81,15 @@ export async function grantConfiguredAutoJoinRole(
   await grantAutoJoinRole(client, sessionId, userId, features.autoJoin.roleId);
 }
 
+/** Removes only roles recorded as granted by this system for the session. */
+export async function revokeSessionAutoJoinRoles(
+  client: Client,
+  sessionId: number,
+  userId: string,
+): Promise<void> {
+  await revokeAutoJoinRole(client, sessionId, userId);
+}
+
 async function revokeAutoJoinRole(client: Client, sessionId: number, userId: string, roleId?: string): Promise<void> {
   const grants = (await listAutoJoinGrants(sessionId)).filter(
     (g) => g.user_id === userId && (!roleId || g.role_id === roleId),
