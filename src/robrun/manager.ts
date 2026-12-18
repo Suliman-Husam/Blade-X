@@ -44,7 +44,7 @@ import {
   getSessionSettlement,
 } from './featuresDatabase.js';
 import { lockRobrunSessionChannels, syncParticipantChannelAccess } from './channels.js';
-import { releaseAutoJoinRoles } from './autoJoin.js';
+import { grantConfiguredAutoJoinRole, releaseAutoJoinRoles } from './autoJoin.js';
 import { checkScheduledWipe, runRobrunWipe } from './wipe.js';
 import {
   ROBRUN_DURATION_MS,
@@ -701,6 +701,8 @@ export async function addParticipantFromDashboard(
 
   const joinedCount = await countRobrunParticipants(active.id);
   if (result === 'added') {
+    // Same automatic role as the voice consent flow.
+    await grantConfiguredAutoJoinRole(client, active.id, userId);
     await syncParticipantChannelAccess(client, active.id, userId, true);
     await publishRobrunPanel(client, active).catch(() => undefined);
     return { ok: true, data: { joinedCount } };

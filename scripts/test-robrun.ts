@@ -725,6 +725,58 @@ async function main(): Promise<void> {
     await robrunDb.endRobrunSession(session.id, 'ended', 'test_cleanup');
   });
 
+  await test('dashboard participant add grants the configured auto role safely', async () => {
+    const roleId = '888888888888888888';
+    const userA = '111111111111111111';
+    const userB = '222222222222222222';
+    await featureDb.saveRobrunFeatures({ autoJoin: { enabled: true, roleId } });
+    const session = await robrunDb.createRobrunSession({
+      guildId: process.env.GUILD_ID!,
+      serverCode: 'DASH-ROLE',
+      startedAt: Date.now(),
+    });
+
+    const roleCacheA = new Map<string, any>();
+    const roleCacheB = new Map<string, any>([[roleId, { id: roleId }]]); // pre-existing
+    const member = (id: string, roleCache: Map<string, any>) => ({
+      id,
+      user: { username: `user${id.slice(-1)}`, bot: false, displayAvatarURL: () => '' },
+      displayName: `User ${id.slice(-1)}`,
+      roles: {
+        cache: roleCache,
+        add: async (rid: string) => { roleCache.set(rid, { id: rid }); },
+        remove: async (rid: string) => { roleCache.delete(rid); },
+      },
+    } as any);
+    const memberA = member(userA, roleCacheA);
+    const memberB = member(userB, roleCacheB);
+    const guild: any = {
+      members: {
+        cache: new Map([[userA, memberA], [userB, memberB]]),
+        fetch: async (id: string) => (id === userA ? memberA : memberB),
+      },
+      channels: { cache: new Map() },
+      emojis: { cache: new Map() },
+    };
+    const client: any = { guilds: { cache: new Map([[process.env.GUILD_ID!, guild]]) } };
+
+    const addA = await manager.addParticipantFromDashboard(client, userA, 'tester');
+    assert.equal(addA.ok, true, addA.error);
+    assert.equal(roleCacheA.has(roleId), true, 'new participant receives the role');
+    const grants = await featureDb.listAutoJoinGrants(session.id);
+    assert.deepEqual(grants.map((g) => g.user_id), [userA]);
+
+    const addB = await manager.addParticipantFromDashboard(client, userB, 'tester');
+    assert.equal(addB.ok, true, addB.error);
+    assert.equal(roleCacheB.has(roleId), true);
+    assert.equal((await featureDb.listAutoJoinGrants(session.id)).some((g) => g.user_id === userB), false, 'pre-existing role is not tracked');
+
+    await autoJoin.releaseAutoJoinRoles(client, session.id);
+    assert.equal(roleCacheA.has(roleId), false);
+    assert.equal(roleCacheB.has(roleId), true, 'pre-existing role survives cleanup');
+    await robrunDb.endRobrunSession(session.id, 'ended', 'test_cleanup');
+  });
+
   await test('per-session settlement is stored, cleared and archived', async () => {
     await featureDb.ensureSessionSettlement(900020);
     const saved = await featureDb.saveSessionSettlement(900020, '5', [

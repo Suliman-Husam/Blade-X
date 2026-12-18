@@ -68,6 +68,19 @@ async function grantAutoJoinRole(client: Client, sessionId: number, userId: stri
   }
 }
 
+/**
+ * Same role/consent bookkeeping used by voice verification, exposed for
+ * participants added manually from the dashboard.
+ */
+export async function grantConfiguredAutoJoinRole(
+  client: Client,
+  sessionId: number,
+  userId: string,
+): Promise<void> {
+  const features = await getRobrunFeatures();
+  await grantAutoJoinRole(client, sessionId, userId, features.autoJoin.roleId);
+}
+
 async function revokeAutoJoinRole(client: Client, sessionId: number, userId: string, roleId?: string): Promise<void> {
   const grants = (await listAutoJoinGrants(sessionId)).filter(
     (g) => g.user_id === userId && (!roleId || g.role_id === roleId),
