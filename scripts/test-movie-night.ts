@@ -102,14 +102,14 @@ section('Emoji progress bar');
 const barSet = { fullLeft: 'FL', fullMid: 'FM', fullRight: 'FR', emptyLeft: 'EL', emptyMid: 'EM', emptyRight: 'ER' };
 const slots = (s: string) => s.replace(/\u2066|\u2069/g, '');
 check('emoji bar is LTR-isolated', buildEmojiBar(50, barSet).startsWith('\u2066') && buildEmojiBar(50, barSet).endsWith('\u2069'));
-eq('emoji bar 0%', slots(buildEmojiBar(0, barSet)), 'EL EM EM EM ER'.replace(/ /g, ''));
-eq('emoji bar 100%', slots(buildEmojiBar(100, barSet)), 'FL FM FM FM FR'.replace(/ /g, ''));
-eq('emoji bar 50% (3/5)', slots(buildEmojiBar(50, barSet)), 'FL FM FM EM ER'.replace(/ /g, ''));
-eq('emoji bar 20% (1/5)', slots(buildEmojiBar(20, barSet)), 'FL EM EM EM ER'.replace(/ /g, ''));
-eq('emoji bar 80% (4/5)', slots(buildEmojiBar(80, barSet)), 'FL FM FM FM ER'.replace(/ /g, ''));
-check('emoji bar has exactly 5 slots', slots(buildEmojiBar(37, barSet)).length === 10);
-check('emoji bar clamps negative', slots(buildEmojiBar(-10, barSet)) === 'ELEMEMEMER');
-check('emoji bar clamps over 100', slots(buildEmojiBar(130, barSet)) === 'FLFMFMFMFR');
+eq('emoji bar 0%', slots(buildEmojiBar(0, barSet)), 'EL EM EM EM EM ER'.replace(/ /g, ''));
+eq('emoji bar 100%', slots(buildEmojiBar(100, barSet)), 'FL FM FM FM FM FR'.replace(/ /g, ''));
+eq('emoji bar 50% (3/6)', slots(buildEmojiBar(50, barSet)), 'FL FM FM EM EM ER'.replace(/ /g, ''));
+eq('emoji bar 20% (1/6)', slots(buildEmojiBar(20, barSet)), 'FL EM EM EM EM ER'.replace(/ /g, ''));
+eq('emoji bar 80% (5/6)', slots(buildEmojiBar(80, barSet)), 'FL FM FM FM FM ER'.replace(/ /g, ''));
+check('emoji bar has exactly 6 slots', slots(buildEmojiBar(37, barSet)).length === 12);
+check('emoji bar clamps negative', slots(buildEmojiBar(-10, barSet)) === 'ELEMEMEMEMER');
+check('emoji bar clamps over 100', slots(buildEmojiBar(130, barSet)) === 'FLFMFMFMFMFR');
 
 const options = [
   { id: 11, movie_name: 'Interstellar', release_year: 2014, position: 0 },

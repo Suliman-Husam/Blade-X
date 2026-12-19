@@ -34,6 +34,7 @@ export interface PollSettings {
   tieAutoRoulette: boolean;
   thumbnailUrl: string | null;
   imageUrl: string | null;
+  closingImageUrl: string | null;
   authorName: string | null;
   authorIconUrl: string | null;
   footerIconUrl: string | null;

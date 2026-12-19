@@ -133,7 +133,8 @@ async function main(): Promise<void> {
   check('poll builder preview shows countdown', String(pollPreview.body.closesAt ?? '').includes('<t:'));
   const previewVote = await run('preview-voting');
   check('preview voting ok', previewVote.ok === true && previewVote.options?.length === 4);
-  check('preview voting hides results', String(previewVote.hiddenNotice ?? '').length > 0 && !('votes' in previewVote));
+  check('preview voting hides results', !JSON.stringify(previewVote).includes('"votes"'));
+  check('preview option lines contain no backticks', (previewVote.options || []).every((o: string) => !String(o).includes('`')));
   const simVote = await run('simulate-vote');
   check('simulate vote ok', simVote.ok === true && simVote.lines?.length >= 3);
   const simChange = await run('simulate-vote-change');
@@ -144,6 +145,8 @@ async function main(): Promise<void> {
   check('preview hidden results ok', hidden.ok === true);
   const finalRes = await run('preview-final-results');
   check('preview final results ok', finalRes.ok === true && finalRes.lines?.length === 4);
+  const barCounts = (finalRes.lines || []).map((l: string) => (String(l).match(/bar_(?:left|mid|right)/g) || []).length);
+  check('each result line uses 6 bar emojis', barCounts.length > 0 && barCounts.every((c: number) => c === 6));
   const tie = await run('simulate-tie');
   check('simulate tie detects tie', tie.ok === true && tie.twoWay?.tie === true && tie.threeWay?.tie === true && tie.threeWay?.tied?.length === 3);
   const roulette = await run('test-roulette');

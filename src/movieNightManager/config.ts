@@ -38,6 +38,7 @@ export const DEFAULT_MOVIE_MANAGER_CONFIG: MovieManagerConfig = {
     tieAutoRoulette: true,
     thumbnailUrl: null,
     imageUrl: null,
+    closingImageUrl: null,
     authorName: null,
     authorIconUrl: null,
     footerIconUrl: null,

@@ -212,12 +212,13 @@ export interface BarEmojiSet {
 }
 
 /**
- * Builds a 5-slot emoji bar. Slot 0 uses the "left" pieces, the last slot the
- * "right" pieces and everything in between the "mid" pieces, so the bar always
- * looks correct in visual left→right order. The whole bar is wrapped in an LTR
- * isolate (U+2066 … U+2069) so RTL Arabic text around it cannot flip it.
+ * Builds a 6-slot emoji bar (left + 4 mids + right). Slot 0 uses the "left"
+ * pieces, the last slot the "right" pieces and everything in between the "mid"
+ * pieces, so the bar always looks correct in visual left→right order. The whole
+ * bar is wrapped in an LTR isolate (U+2066 … U+2069) so RTL Arabic text around
+ * it cannot flip it.
  */
-export function buildEmojiBar(percent: number, set: BarEmojiSet, slots = 5): string {
+export function buildEmojiBar(percent: number, set: BarEmojiSet, slots = 6): string {
   const n = Math.max(2, Math.floor(slots));
   const pct = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
   const filled = Math.round((pct / 100) * n);
@@ -411,6 +412,7 @@ export function validateMovieManagerConfig(raw: unknown, fallback: MovieManagerC
     tieAutoRoulette: bool(p.tieAutoRoulette, clone.poll.tieAutoRoulette),
     thumbnailUrl: url(p.thumbnailUrl, clone.poll.thumbnailUrl),
     imageUrl: url(p.imageUrl, clone.poll.imageUrl),
+    closingImageUrl: url(p.closingImageUrl, clone.poll.closingImageUrl),
     authorName: str(p.authorName, clone.poll.authorName),
     authorIconUrl: url(p.authorIconUrl, clone.poll.authorIconUrl),
     footerIconUrl: url(p.footerIconUrl, clone.poll.footerIconUrl),

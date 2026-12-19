@@ -19,7 +19,7 @@ import {
   listMovieTieEvents, createMovieTieEvent, getMovieTieEvent as _getTie,
   listMoviePollDrafts, getMoviePollDraft, saveMoviePollDraft, deleteMoviePollDraft,
 } from './database.js';
-import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, emojiBarForPercent } from './poll.js';
+import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, emojiBarForPercent, cleanPollLine } from './poll.js';
 import { refreshSuggestionCard, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion } from './suggestions.js';
 import { buildRoulette } from './roulette.js';
 
@@ -266,12 +266,12 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
         : [{ movieName: 'Interstellar', releaseYear: 2014 }, { movieName: 'The Prestige', releaseYear: 2006 }, { movieName: 'Inception', releaseYear: 2010 }, { movieName: 'Prisoners', releaseYear: 2013 }];
       const design = body.design ?? {};
       const closesAt = Date.now() + (Number(body.durationMs) > 0 ? Number(body.durationMs) : getMovieManagerConfig().poll.durationMs);
-      const optionLines = options.map((o, i) => getText('movie_night.poll.option_line', {
+      const optionLines = options.map((o, i) => cleanPollLine(getText('movie_night.poll.option_line', {
         number: '',
         emoji: o.emoji || getEmoji(`poll_option_${i + 1}`, '🎬'),
         movie: String(o.movieName || `Option ${i + 1}`),
         year: o.releaseYear ? ` (${o.releaseYear})` : '',
-      }, '{emoji} **{movie}**{year}'));
+      }, '{emoji} **{movie}**{year}')));
       res.json({
         ok: true,
         title: (design.title as string) || getText('movie_night.poll.title', {}, '## 🎬 Movie Night Vote'),
@@ -455,11 +455,11 @@ function dataUrl(mime: string, buf: Buffer): string {
 
 function resultLines(options: typeof SAMPLE_OPTIONS, votes: Array<{ user_id: string; option_id: number }>): string[] {
   const results = computePollResults(options, votes);
-  return results.entries.map((e) => getText('movie_night.poll.result_line', {
+  return results.entries.map((e) => cleanPollLine(getText('movie_night.poll.result_line', {
     number: '', emoji: getEmoji(`poll_option_${e.position + 1}`, '🎬'), movie: e.movieName,
     year: e.releaseYear ? ` (${e.releaseYear})` : '', votes: String(e.votes),
     percent: String(e.percent), bar: emojiBarForPercent(e.percent), winner: e.isWinner ? '🏆' : '',
-  }, '{emoji} **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}'));
+  }, '{emoji} **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}')));
 }
 
 async function runPlaygroundAction(action: string, req: Request): Promise<Record<string, unknown>> {

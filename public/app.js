@@ -5238,6 +5238,7 @@ function mnmTabPoll() {
       ${mnmRow('Tie Handling (Auto Roulette)', mnmCheckbox('poll.tieAutoRoulette', p.tieAutoRoulette, 'تشغيل العجلة تلقائيًا عند التعادل'))}
       ${mnmRow('Thumbnail URL', `<input type="text" data-mnm-path="poll.thumbnailUrl" data-mnm-type="nullable" value="${mnmEsc(p.thumbnailUrl || '')}" placeholder="https://...">`)}
       ${mnmRow('Main Image URL', `<input type="text" data-mnm-path="poll.imageUrl" data-mnm-type="nullable" value="${mnmEsc(p.imageUrl || '')}" placeholder="https://...">`)}
+      ${mnmRow('Closing Image URL', `<input type="text" data-mnm-path="poll.closingImageUrl" data-mnm-type="nullable" value="${mnmEsc(p.closingImageUrl || '')}" placeholder="https://...">`, 'تُرسل تلقائيًا كصورة ختامية بعد آخر رسالة في التصويت.')}
       ${mnmRow('Author Name', `<input type="text" data-mnm-path="poll.authorName" data-mnm-type="nullable" value="${mnmEsc(p.authorName || '')}">`)}
       ${mnmRow('Author Icon URL', `<input type="text" data-mnm-path="poll.authorIconUrl" data-mnm-type="nullable" value="${mnmEsc(p.authorIconUrl || '')}" placeholder="https://...">`, 'يُعرض في معاينة Dashboard؛ Components V2 لا يدعم أيقونة Author داخل Discord.')}
     `)
