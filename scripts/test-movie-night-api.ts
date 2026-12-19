@@ -80,7 +80,7 @@ async function main(): Promise<void> {
     emojis: { movie_poll: '🎟️' },
     colors: { 'color.movie_poll': '#c3c3c3' },
     categories: [
-      { id: cats[4].id, name: 'Adventure+', emoji_key: 'category_adventure', color: '#c3c3c3', enabled: 1 },
+      { id: cats[4].id, name: 'Adventure+', emoji_key: 'category_adventure', color: '#c3c3c3', banner_url: 'https://example.com/banner.png', enabled: 1 },
       { id: cats[0].id, name: 'Horror+', emoji_key: 'category_horror', color: '#8e8e8e', enabled: 1 },
       { id: cats[1].id, name: 'Action+', emoji_key: 'category_action', color: '#ffffff', enabled: 1 },
       { id: cats[2].id, name: 'Comedy+', emoji_key: 'category_comedy', color: '#2a2a2a', enabled: 1 },
@@ -98,6 +98,7 @@ async function main(): Promise<void> {
   check('color persisted', snap2.body.colors?.find((c: any) => c.key === 'color.movie_poll')?.currentValue === '#c3c3c3');
   check('category rename persisted', snap2.body.categories?.[0]?.name === 'Adventure+');
   check('category color persisted', snap2.body.categories?.[0]?.color === '#c3c3c3');
+  check('section background persisted', snap2.body.categories?.[0]?.banner_url === 'https://example.com/banner.png');
   check('category order persisted', snap2.body.categories?.map((c: any) => c.name).join(',') === 'Adventure+,Horror+,Action+,Comedy+,Sci-Fi+');
   check('category state persisted', snap2.body.categoryState?.current_category_id === cats[4].id && snap2.body.categoryState?.next_category_id === cats[0].id);
 

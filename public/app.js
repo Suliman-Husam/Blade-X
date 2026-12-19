@@ -4972,7 +4972,7 @@ function mnmRender() {
 }
 
 function mnmAttachListeners() {
-  document.querySelectorAll('#mnm-tab-content [data-mnm-path], #mnm-tab-content [data-mnm-text], #mnm-tab-content [data-mnm-emoji], #mnm-tab-content [data-mnm-color], #mnm-tab-content [data-mnm-cat-name], #mnm-tab-content [data-mnm-cat-enabled], #mnm-tab-content [data-mnm-cat-color]').forEach((el) => {
+  document.querySelectorAll('#mnm-tab-content [data-mnm-path], #mnm-tab-content [data-mnm-text], #mnm-tab-content [data-mnm-emoji], #mnm-tab-content [data-mnm-color], #mnm-tab-content [data-mnm-cat-name], #mnm-tab-content [data-mnm-cat-enabled], #mnm-tab-content [data-mnm-cat-color], #mnm-tab-content [data-mnm-banner]').forEach((el) => {
     el.addEventListener('input', () => mnmSetDirty(true));
     el.addEventListener('change', () => mnmSetDirty(true));
   });
@@ -5027,13 +5027,17 @@ function mnmCollectColors() {
   return out;
 }
 function mnmCollectCategories() {
-  return [...document.querySelectorAll('#mnm-categories-list .mnm-category-row')].map((row) => ({
-    id: Number(row.dataset.catId),
-    name: row.querySelector('[data-mnm-cat-name]').value,
-    emoji_key: row.querySelector('[data-mnm-emoji]').dataset.mnmEmoji,
-    color: row.querySelector('[data-mnm-cat-color]')?.value ?? '#8e8e8e',
-    enabled: row.querySelector('[data-mnm-cat-enabled]').checked ? 1 : 0,
-  }));
+  return [...document.querySelectorAll('#mnm-categories-list .mnm-category-row')].map((row) => {
+    const id = Number(row.dataset.catId);
+    return {
+      id,
+      name: row.querySelector('[data-mnm-cat-name]').value,
+      emoji_key: row.querySelector('[data-mnm-emoji]').dataset.mnmEmoji,
+      color: row.querySelector('[data-mnm-cat-color]')?.value ?? '#8e8e8e',
+      banner_url: document.querySelector(`[data-mnm-banner="${id}"]`)?.value?.trim() || null,
+      enabled: row.querySelector('[data-mnm-cat-enabled]').checked ? 1 : 0,
+    };
+  });
 }
 
 // ===== Save / restore / reload =====
@@ -5084,15 +5088,12 @@ function mnmTabSuggestions() {
       ${mnmRow('Enable / Disable Suggestions', mnmCheckbox('suggestions.enabled', s.enabled, 'تفعيل نظام الاقتراحات'))}
       ${mnmRow('Forum Channel', mnmChannelSelect('suggestions.channelId', s.channelId, [15]))}
       ${mnmRow('Test Channel (Playground)', mnmChannelSelect('suggestions.testChannelId', s.testChannelId, [0]), 'قناة نصية لاختبار الرسالة — لا يُرسل الاختبار إلى قناة الاقتراحات الحقيقية.')}
-      ${mnmRow('Maximum Suggestions Per Member', `${mnmNumberInput('suggestions.maxPerMember', s.maxPerMember, 0, 25)} <span class="mnm-vars">0 = بلا حد</span>`)}
+      ${mnmRow('Member Cooldown Per Section (minutes)', `<input type="number" min="0" max="10080" data-mnm-path="suggestions.cooldownMs" data-mnm-type="duration-minutes" value="${Math.round(s.cooldownMs / 60000)}"> <span class="mnm-vars">0 = بدون Cooldown · يظهر للعضو عداد تنازلي عند الانتظار</span>`)}
       ${mnmRow('Required Movie Name', '<span class="badge success">إجباري دائمًا</span>')}
       ${mnmRow('Why This Movie?', '<span class="badge success">إجباري دائمًا (متعدد الأسطر)</span>')}
       ${mnmRow('Allow Same Movie From Different Members', mnmCheckbox('suggestions.allowDuplicateAcrossMembers', s.allowDuplicateAcrossMembers, 'السماح'))}
       ${mnmRow('Suggestion Button Style', mnmSelectInput('suggestions.buttonStyle', s.buttonStyle, ['Primary', 'Secondary', 'Success', 'Danger']), 'Discord button styles فقط — لا يمكن تعيين HEX مخصص لزر Discord.')}
       ${mnmRow('Attendance Notice', mnmCheckbox('suggestions.attendanceNoticeEnabled', s.attendanceNoticeEnabled, 'عرض التنبيه داخل Modal'))}
-      ${mnmRow('Display Member Avatar', mnmCheckbox('suggestions.displayMemberAvatar', s.displayMemberAvatar, 'استخدام صورة العضو كـ Thumbnail'))}
-      ${mnmRow('Use Category Color', mnmCheckbox('suggestions.useCategoryColor', s.useCategoryColor, 'لون Embed من الفئة'))}
-      ${mnmRow('Suggestion Thumbnail URL', `<input type="text" id="mnm-sug-thumbnail" data-mnm-path="suggestions.thumbnailUrl" data-mnm-type="nullable" value="${mnmEsc(s.thumbnailUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-thumbnail')">`)}
       ${mnmRow('Suggestion Main Image URL', `<input type="text" id="mnm-sug-image" data-mnm-path="suggestions.imageUrl" data-mnm-type="nullable" value="${mnmEsc(s.imageUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-image')">`)}
       ${mnmRow('Embed Color', `<input type="color" data-mnm-path="suggestions.embedColor" value="${mnmEsc(s.embedColor)}">`)}
     `, 'كل الرسائل والإيموجيات أدناه مرتبطة مباشرة بـ Text Customizer و Emoji Manager.')
@@ -5228,7 +5229,12 @@ function mnmTabCategories() {
       </div>
       <div id="mnm-cat-button-preview" class="mnm-preview-box"></div>
     `, 'الترتيب دوري: Horror → Action → Comedy → Science Fiction → Adventure ثم يعود إلى Horror. الفئة القادمة هي فئة اقتراحات السهرة القادمة.')
-    + mnmPanel('😀 Category Emojis', ['category_horror', 'category_action', 'category_comedy', 'category_scifi', 'category_adventure'].map((k) => mnmEmojiRow(k)).join(''), 'تُدار عبر Emoji Manager نفسه — لا مصدر إيموجي ثانٍ.');
+    + mnmPanel('😀 Category Emojis', ['category_horror', 'category_action', 'category_comedy', 'category_scifi', 'category_adventure'].map((k) => mnmEmojiRow(k)).join(''), 'تُدار عبر Emoji Manager نفسه — لا مصدر إيموجي ثانٍ.')
+    + mnmPanel('🖼️ Section Backgrounds', cats.map((c) => `<div class="form-row">
+        <label>${mnmEsc(mnmEmojiValue(c.emoji_key))} ${mnmEsc(c.name)}<br><code class="mnm-key">movie_categories.banner_url</code></label>
+        <input type="text" id="mnm-banner-${c.id}" data-mnm-banner="${c.id}" value="${mnmEsc(c.banner_url || '')}" placeholder="https://...">
+        <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-banner-${c.id}')">
+      </div>`).join(''), '5 خانات (واحدة لكل قسم) تظهر كصورة خلفية في منشور القسم داخل الـ Forum. فارغة افتراضيًا.');
 }
 
 function mnmMoveCategory(id, dir) {

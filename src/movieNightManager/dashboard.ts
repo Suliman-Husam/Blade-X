@@ -106,7 +106,7 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
     try {
       const body = req.body as {
         config?: unknown; texts?: unknown; emojis?: unknown; colors?: unknown;
-        categories?: Array<{ id?: number; name?: string; emoji_key?: string; color?: string; enabled?: number }>;
+        categories?: Array<{ id?: number; name?: string; emoji_key?: string; color?: string; banner_url?: string | null; enabled?: number }>;
         currentId?: number | null; nextId?: number | null; autoRotate?: boolean;
       };
       const { config: managerConfig, errors } = validateMovieManagerConfig(body.config, DEFAULT_MOVIE_MANAGER_CONFIG);
@@ -171,12 +171,13 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
           if (!name) throw new Error('اسم الفئة مطلوب');
           const emojiKey = String(c.emoji_key ?? 'movie').trim().slice(0, 60) || 'movie';
           const color = typeof c.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.color) ? c.color : '#8e8e8e';
-          return { id: c.id, name, emoji_key: emojiKey, color, enabled: c.enabled === 0 ? 0 : 1, sort_order: i };
+          const banner = typeof c.banner_url === 'string' && isValidHttpUrl(c.banner_url) ? c.banner_url.trim().slice(0, 500) : null;
+          return { id: c.id, name, emoji_key: emojiKey, color, banner_url: banner, enabled: c.enabled === 0 ? 0 : 1, sort_order: i };
         });
         for (const c of cleaned) {
           stmts.push({
-            sql: 'UPDATE movie_categories SET name = ?, emoji_key = ?, color = ?, sort_order = ?, enabled = ?, updated_at = ? WHERE id = ?',
-            args: [c.name, c.emoji_key, c.color, c.sort_order, c.enabled, now, c.id],
+            sql: 'UPDATE movie_categories SET name = ?, emoji_key = ?, color = ?, banner_url = ?, sort_order = ?, enabled = ?, updated_at = ? WHERE id = ?',
+            args: [c.name, c.emoji_key, c.color, c.banner_url, c.sort_order, c.enabled, now, c.id],
           });
         }
         const ids = new Set(cleaned.map((c) => c.id));
@@ -210,7 +211,7 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
   // ============================================================
   app.post('/api/movie-night/categories', requireAuth, async (req, res) => {
     try {
-      const body = req.body as { categories?: Array<{ id?: number; name?: string; emoji_key?: string; color?: string; enabled?: number }>; currentId?: number | null; nextId?: number | null; autoRotate?: boolean };
+      const body = req.body as { categories?: Array<{ id?: number; name?: string; emoji_key?: string; color?: string; banner_url?: string | null; enabled?: number }>; currentId?: number | null; nextId?: number | null; autoRotate?: boolean };
       const list = Array.isArray(body.categories) ? body.categories : [];
       if (list.length < 2 || list.length > 20) { jsonErr(res, 400, 'يجب أن تكون الفئات بين 2 و 20'); return; }
       const clean = list.map((c, i) => ({
@@ -218,6 +219,7 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
         name: String(c.name ?? '').trim().slice(0, 50) || `Category ${i + 1}`,
         emoji_key: String(c.emoji_key ?? 'movie').trim().slice(0, 60) || 'movie',
         color: typeof c.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.color) ? c.color : '#8e8e8e',
+        banner_url: typeof c.banner_url === 'string' && isValidHttpUrl(c.banner_url) ? c.banner_url.trim() : null,
         enabled: c.enabled === 0 ? 0 : 1,
       }));
       const { saveMovieCategories } = await import('./database.js');

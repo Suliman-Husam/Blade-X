@@ -14,10 +14,11 @@ import { getEmoji } from '../emojiRegistry.js';
 import { getMovieSession, isMovieRecipient, getActiveMovieSession, getRecentMovieSessions } from '../database.js';
 import { getMovieManagerConfig } from './config.js';
 import { getSuggestionCategory } from './categories.js';
-import { normalizeMovieKey, validateSuggestionInput, isValidHttpUrl } from './logic.js';
+import { normalizeMovieKey, validateSuggestionInput, isValidHttpUrl, formatDurationLabel } from './logic.js';
 import {
-  createMovieSuggestion, countUserSuggestions, getMovieSuggestion,
+  createMovieSuggestion, getMovieSuggestion,
   setSuggestionMessage, getMovieCategory, listMovieSuggestions, getMovieCategories,
+  getLatestUserSuggestionInCategory,
   getForumSection, getForumSections, upsertForumSection, setForumPanelMessage,
   type MovieForumSection,
 } from './database.js';
@@ -198,13 +199,21 @@ export async function handleSuggestionModal(interaction: ModalSubmitInteraction,
     return;
   }
 
-  if (cfg.suggestions.maxPerMember > 0) {
-    const count = await countUserSuggestions(sessionId, interaction.user.id);
-    if (count >= cfg.suggestions.maxPerMember) {
-      await interaction.editReply({
-        content: getText('movie_night.suggest.error_limit', { max: String(cfg.suggestions.maxPerMember) }, '⚠️ وصلت للحد الأقصى ({max}) من الاقتراحات لهذه السهرة.'),
-      }).catch(() => {});
-      return;
+  if (cfg.suggestions.cooldownMs > 0) {
+    const latest = await getLatestUserSuggestionInCategory(interaction.user.id, categoryId);
+    if (latest) {
+      const readyAt = latest.created_at + cfg.suggestions.cooldownMs;
+      const remaining = readyAt - Date.now();
+      if (remaining > 0) {
+        await interaction.editReply({
+          content: getText('movie_night.suggest.error_cooldown', {
+            time: `<t:${Math.floor(readyAt / 1000)}:R>`,
+            full: `<t:${Math.floor(readyAt / 1000)}:f>`,
+            remaining: formatDurationLabel(remaining),
+          }, '⏳ لديك فترة انتظار في هذا القسم. يمكنك الاقتراح مجددًا {time} (المتبقي: {remaining}).'),
+        }).catch(() => {});
+        return;
+      }
     }
   }
 
@@ -274,10 +283,14 @@ function getColorSafe(): number {
 
 function buildSectionStarter(category: MovieCategory): EmbedBuilder {
   const emoji = categoryEmoji(category);
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setColor(categoryColor(category))
     .setTitle(getText('movie_night.forum.section_title', { category: category.name, emoji }, '{emoji} {category} Suggestions').slice(0, 256))
     .setDescription(getText('movie_night.forum.section_description', { category: category.name }, 'اقترح أفلام {category} للسهرة القادمة من الزر في الأسفل.').slice(0, 4000));
+  if (category.banner_url && isValidHttpUrl(category.banner_url)) {
+    try { embed.setImage(category.banner_url); } catch { /* ignore */ }
+  }
+  return embed;
 }
 
 export function buildForumSuggestionEmbed(suggestion: MovieSuggestion, category: MovieCategory | null, user: User | { id: string; displayAvatarURL: (o?: any) => string }): EmbedBuilder {
@@ -285,7 +298,7 @@ export function buildForumSuggestionEmbed(suggestion: MovieSuggestion, category:
   const emoji = categoryEmoji(category);
   const avatar = user.displayAvatarURL({ size: 256, extension: 'png', forceStatic: true });
   const embed = new EmbedBuilder()
-    .setColor(categoryColor(category))
+    .setColor(hexToInt(cfg.suggestions.embedColor, 0x8e8e8e))
     .setTitle(getText('movie_night.forum.embed_title', { emoji, movie: suggestion.movie_name, category: categoryLabel(category?.name) }, '{emoji} {movie}').slice(0, 256))
     .setDescription([
       getText('movie_night.forum.embed_member', { user: `<@${suggestion.user_id}>` }, '### {user}'),
@@ -413,6 +426,15 @@ export async function setupForumSections(client: Client): Promise<ForumSetupResu
       }
     } else {
       lines.push(getText('movie_night.forum.section_exists', { category: category.name }, 'ℹ️ القسم موجود: {category}'));
+    }
+    // Keep the section starter in sync with name/emoji/banner changes.
+    if (thread) {
+      try {
+        const starter = await thread.fetchStarterMessage().catch(() => null);
+        if (starter) await starter.edit({ embeds: [buildSectionStarter(category)] });
+      } catch (e) {
+        console.warn('[Blade X][movie-manager] ⚠️ could not update section starter:', e);
+      }
     }
     const panelId = await queuePanelRefresh(client, category.id);
     lines.push(panelId ? getText('movie_night.forum.panel_sent', { category: category.name }, '✅ لوحة التحكم أُرسلت أسفل قسم {category}.') : getText('movie_night.forum.panel_failed', { category: category.name }, '⚠️ تعذّر إرسال لوحة قسم {category}.'));

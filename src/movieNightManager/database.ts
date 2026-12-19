@@ -15,7 +15,11 @@ const asStr = (v: unknown): string | null => (v === null || v === undefined ? nu
 const asNum = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v));
 
 function mapCategory(r: RawRow): MovieCategory {
-  return { id: Number(r.id), name: String(r.name), emoji_key: String(r.emoji_key ?? 'movie'), color: String(r.color ?? '#8e8e8e'), sort_order: Number(r.sort_order ?? 0), enabled: Number(r.enabled ?? 1) };
+  return {
+    id: Number(r.id), name: String(r.name), emoji_key: String(r.emoji_key ?? 'movie'),
+    color: String(r.color ?? '#8e8e8e'), banner_url: asStr(r.banner_url),
+    sort_order: Number(r.sort_order ?? 0), enabled: Number(r.enabled ?? 1),
+  };
 }
 function mapState(r: RawRow): MovieCategoryState {
   return {
@@ -95,6 +99,7 @@ export async function initMovieManagerDatabase(): Promise<void> {
       name TEXT NOT NULL,
       emoji_key TEXT NOT NULL DEFAULT 'movie',
       color TEXT DEFAULT '#8e8e8e',
+      banner_url TEXT,
       sort_order INTEGER NOT NULL DEFAULT 0,
       enabled INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL,
@@ -234,6 +239,7 @@ export async function initMovieManagerDatabase(): Promise<void> {
   await ensureColumn('movie_polls', 'design_json', 'TEXT');
   await ensureColumn('movie_poll_options', 'emoji', 'TEXT');
   await ensureColumn('movie_categories', 'color', "TEXT DEFAULT '#8e8e8e'");
+  await ensureColumn('movie_categories', 'banner_url', 'TEXT');
 
   const count = await dbClient.execute('SELECT COUNT(*) AS c FROM movie_categories');
   const total = Number(count.rows[0]?.c ?? 0);
@@ -273,7 +279,7 @@ export async function getMovieCategory(id: number | null): Promise<MovieCategory
 }
 
 /** Atomically replace the category list (names, emoji keys, order, enabled). */
-export async function saveMovieCategories(list: Array<{ id?: number; name: string; emoji_key: string; color?: string; enabled: number }>): Promise<MovieCategory[]> {
+export async function saveMovieCategories(list: Array<{ id?: number; name: string; emoji_key: string; color?: string; banner_url?: string | null; enabled: number }>): Promise<MovieCategory[]> {
   const now = Date.now();
   const existing = await getMovieCategories();
   const keepIds = new Set(list.map((c) => c.id).filter((id): id is number => typeof id === 'number'));
@@ -283,9 +289,9 @@ export async function saveMovieCategories(list: Array<{ id?: number; name: strin
   }
   list.forEach((c, i) => {
     if (typeof c.id === 'number' && existing.some((e) => e.id === c.id)) {
-      stmts.push({ sql: 'UPDATE movie_categories SET name = ?, emoji_key = ?, color = ?, sort_order = ?, enabled = ?, updated_at = ? WHERE id = ?', args: [c.name, c.emoji_key, c.color ?? '#8e8e8e', i, c.enabled, now, c.id] });
+      stmts.push({ sql: 'UPDATE movie_categories SET name = ?, emoji_key = ?, color = ?, banner_url = ?, sort_order = ?, enabled = ?, updated_at = ? WHERE id = ?', args: [c.name, c.emoji_key, c.color ?? '#8e8e8e', c.banner_url ?? null, i, c.enabled, now, c.id] });
     } else {
-      stmts.push({ sql: 'INSERT INTO movie_categories (name, emoji_key, color, sort_order, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', args: [c.name, c.emoji_key, c.color ?? '#8e8e8e', i, c.enabled, now, now] });
+      stmts.push({ sql: 'INSERT INTO movie_categories (name, emoji_key, color, banner_url, sort_order, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', args: [c.name, c.emoji_key, c.color ?? '#8e8e8e', c.banner_url ?? null, i, c.enabled, now, now] });
     }
   });
   if (stmts.length > 0) await dbClient.batch(stmts, 'write');
@@ -394,6 +400,16 @@ export async function findSuggestionByMovieKey(sessionId: number | null, movieKe
     sql: `SELECT * FROM movie_suggestions WHERE guild_id = ? AND movie_key = ? AND status != 'rejected'
           AND (session_id = ? OR (? IS NULL AND session_id IS NULL)) ORDER BY created_at DESC LIMIT 1`,
     args: [config.guildId, movieKey, sessionId, sessionId],
+  });
+  const row = res.rows[0];
+  return row ? mapSuggestion(row as RawRow) : undefined;
+}
+
+/** Latest suggestion by a member in one forum section (used for the per-section cooldown). */
+export async function getLatestUserSuggestionInCategory(userId: string, categoryId: number): Promise<MovieSuggestion | undefined> {
+  const res = await dbClient.execute({
+    sql: 'SELECT * FROM movie_suggestions WHERE guild_id = ? AND user_id = ? AND category_id = ? ORDER BY created_at DESC LIMIT 1',
+    args: [config.guildId, userId, categoryId],
   });
   const row = res.rows[0];
   return row ? mapSuggestion(row as RawRow) : undefined;

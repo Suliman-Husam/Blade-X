@@ -45,6 +45,7 @@ async function main(): Promise<void> {
   const cats = await db.getMovieCategories();
   eq('seeded 5 categories', cats.map((c) => c.name), ['Horror', 'Action', 'Comedy', 'Science Fiction', 'Adventure']);
   eq('seeded category colors', cats.map((c) => c.color), ['#8e8e8e', '#c3c3c3', '#ffffff', '#2a2a2a', '#8e8e8e']);
+  eq('seeded category banners empty', cats.map((c) => c.banner_url), [null, null, null, null, null]);
   await db.initMovieManagerDatabase(); // idempotent re-run
   eq('re-run does not duplicate categories', (await db.getMovieCategories()).length, 5);
 

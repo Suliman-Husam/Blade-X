@@ -33,7 +33,7 @@
 
 Migrations في `initMovieManagerDatabase()`: `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` قبل أي `ALTER TABLE`، آمنة وقابلة لإعادة التشغيل.
 
-- `movie_categories` — الفئات: الاسم، مفتاح الإيموجي، اللون، الترتيب، التفعيل.
+- `movie_categories` — الفئات: الاسم، مفتاح الإيموجي، اللون، صورة خلفية القسم (`banner_url`)، الترتيب، التفعيل.
 - `movie_category_state` — الفئة الحالية والقادمة + التتابع التلقائي (`guild_id`).
 - `movie_session_categories` — فئة كل جلسة (تمنع التقدم المزدوج).
 - `movie_suggestions` — الاقتراحات: Guild، User، Movie Name، Category، Reason، الحالة، رسالة القسم، Created At.
@@ -59,9 +59,10 @@ Migrations في `initMovieManagerDatabase()`: `CREATE TABLE IF NOT EXISTS` + `PR
 - تنبيه الحضور يظهر أعلى الـ Modal كـ TextDisplay ويمكن تعديله أو تعطيله بالكامل من Dashboard.
 - الاقتراح يُحفظ في قاعدة البيانات ثم يُنشر داخل القسم نفسه كـ Embed:
   - عنوان بإيموجي الفئة، منشن صامت للعضو (`allowedMentions: parse []`), صورة العضو كـ Thumbnail، اسم الفيلم، سبب الاقتراح، والفوتر.
-  - كل النصوص قابلة للتخصيص من Text Customizer، والإيموجيات من Emoji Manager.
+  - كل النصوص قابلة للتخصيص من Text Customizer، والإيموجيات من Emoji Manager، ولون الـ Embed يُضبط مباشرة من Dashboard (لا يتأثر بلون الفئة).
+- **Cooldown لكل عضو في القسم الواحد** (قابل للتخصيص بالدقائق، 0 = معطّل): عند المحاولة أثناء الانتظار تظهر رسالة بالوقت المتبقي وعداد Discord نسبي `:R` يتحدث تلقائيًا.
+- كل قسم له **صورة خلفية مستقلة** (`Section Backgrounds` — 5 خانات في Dashboard) تظهر في منشور القسم داخل الـ Forum.
 - منع تكرار نفس الفيلم من نفس العضو في نفس الدورة دائمًا، ومنع التكرار بين الأعضاء اختياري.
-- حد أقصى للاقتراحات لكل عضو لكل دورة.
 - إدارة الاقتراحات من Dashboard (قبول/رفض/Pending/حذف) مع حذف رسالة Discord عند الحذف.
 - زر اقتراح الفيلم في DM يفتح نفس الـ Modal لفئة السهرة القادمة.
 
@@ -153,8 +154,8 @@ Dashboard → Movie Night Manager → تبويب الاقتراحات:
 ```bash
 npm run build
 npm run test:movie-night        # 94 tests (logic + 6-slot emoji bar + real GIF render)
-npm run test:movie-night-db     # 51 tests (local libsql migrations + queries + forum sections)
-npm run test:movie-night-api    # 52 tests (real Express dashboard routes)
+npm run test:movie-night-db     # 52 tests (local libsql migrations + queries + forum sections)
+npm run test:movie-night-api    # 53 tests (real Express dashboard routes)
 ```
 
 كلها تعمل محليًا دون الاتصال بـ Discord أو Turso الإنتاجي.

@@ -156,11 +156,11 @@ check('ease-out: first half covers most', frames[5] > 1440 * 0.5);
 // ===== Config validation =====
 section('Config validation');
 const good = validateMovieManagerConfig({
-  suggestions: { maxPerMember: 999, buttonStyle: 'Nope', channelId: '123' },
+  suggestions: { cooldownMs: 999_999_999_999, buttonStyle: 'Nope', channelId: '123' },
   poll: { durationMs: 1000, minMovies: 9, maxMovies: 3, thumbnailUrl: 'bad-url' },
   roulette: { segmentColors: ['#zzzzzz'], frames: 100 },
 }, DEFAULT_MOVIE_MANAGER_CONFIG);
-eq('max per member clamped', good.config.suggestions.maxPerMember, 25);
+eq('cooldown clamped', good.config.suggestions.cooldownMs, 7 * 86_400_000);
 eq('button style fallback', good.config.suggestions.buttonStyle, 'Secondary');
 eq('invalid channel id fallback', good.config.suggestions.channelId, null);
 eq('duration clamped', good.config.poll.durationMs, 60_000);

@@ -8,12 +8,11 @@ export interface SuggestionSettings {
   enabled: boolean;
   channelId: string | null;
   testChannelId: string | null;
-  maxPerMember: number;
+  cooldownMs: number;
   allowDuplicateAcrossMembers: boolean;
   buttonStyle: ButtonStyleName;
   attendanceNoticeEnabled: boolean;
   displayMemberAvatar: boolean;
-  useCategoryColor: boolean;
   thumbnailUrl: string | null;
   imageUrl: string | null;
   footerIconUrl: string | null;
@@ -73,6 +72,7 @@ export interface MovieCategory {
   name: string;
   emoji_key: string;
   color: string;
+  banner_url: string | null;
   sort_order: number;
   enabled: number;
 }
