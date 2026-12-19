@@ -392,6 +392,64 @@ async function refreshForumPanel(client: Client, categoryId: number): Promise<st
 
 export interface ForumPanelResult { ok: boolean; error?: string; lines: string[]; sections?: unknown[]; }
 
+/** Resolves a pasted thread ID with detailed diagnostics instead of a silent null. */
+async function resolveForumThread(client: Client, rawId: string): Promise<{ thread: ThreadChannel | null; error?: string }> {
+  const guild = client.guilds.cache.get(config.guildId);
+  if (!guild) return { thread: null, error: getText('movie_night.error.no_guild', {}, '❌ السيرفر غير موجود.') };
+
+  let channel: any = null;
+  let lastError: any = null;
+  for (const manager of [client.channels, guild.channels]) {
+    try {
+      channel = await (manager as any).fetch(rawId, { force: true });
+      if (channel) break;
+    } catch (e) { lastError = e; }
+  }
+
+  if (!channel) {
+    const reason = String(lastError?.message ?? 'Unknown Channel');
+    console.error(`[Blade X][movie-manager] ❌ could not resolve thread "${rawId}" in guild ${config.guildId}:`, lastError);
+    return {
+      thread: null,
+      error: getText('movie_night.forum.error_thread_missing_detail',
+        { id: rawId, reason },
+        '❌ لم يتم العثور على Thread بهذا المعرف ({id}).\nالسبب من Discord: {reason}\nتأكد أن البوت موجود في السيرفر ويملك صلاحية View Channel على الـ Forum.'),
+    };
+  }
+  if (!channel.isThread()) {
+    return {
+      thread: null,
+      error: getText('movie_night.forum.error_not_thread',
+        { id: rawId, type: String(channel.type) },
+        '❌ المعرف ({id}) ليس Thread. افتح المنشور نفسه واختر «Copy Thread ID» وليس ID القناة.'),
+    };
+  }
+
+  const thread = channel as ThreadChannel;
+  if (thread.archived) await thread.setArchived(false, 'Movie suggestions panel').catch(() => {});
+  if (thread.locked) await thread.setLocked(false, 'Movie suggestions panel').catch(() => {});
+
+  // Bots must be a member of a thread before posting in it.
+  if (client.user) await thread.members.add(client.user.id).catch(() => {});
+
+  const me = guild.members.me;
+  const perms = me ? thread.permissionsFor(me) : null;
+  const missing: string[] = [];
+  if (!perms?.has('ViewChannel')) missing.push('ViewChannel');
+  if (!perms?.has('SendMessagesInThreads') && !perms?.has('SendMessages')) missing.push('SendMessagesInThreads');
+  if (thread.archived && !perms?.has('ManageThreads')) missing.push('ManageThreads (لإعادة فتح Thread مؤرشف)');
+  if (missing.length > 0) {
+    return {
+      thread: null,
+      error: getText('movie_night.forum.error_thread_permissions',
+        { id: rawId, missing: missing.join(', ') },
+        '❌ لا توجد صلاحيات كافية على Thread ({id}).\nالناقص: {missing}'),
+    };
+  }
+
+  return { thread };
+}
+
 /** Sends the section image (if any) and then the suggestion panel into a manually provided thread. */
 export async function sendForumPanel(
   client: Client,
@@ -399,19 +457,13 @@ export async function sendForumPanel(
   threadId: string,
   bannerUrl?: string | null,
 ): Promise<ForumPanelResult> {
-  const guild = client.guilds.cache.get(config.guildId);
-  if (!guild) return { ok: false, error: getText('movie_night.error.no_guild', {}, '❌ السيرفر غير موجود.'), lines: [] };
   const rawId = String(threadId ?? '').trim();
   if (!/^\d{17,20}$/.test(rawId)) {
     return { ok: false, error: getText('movie_night.forum.error_invalid_thread', {}, '❌ Thread ID غير صالح.'), lines: [] };
   }
-  const channel = await guild.channels.fetch(rawId).catch(() => null);
-  if (!channel || !channel.isThread()) {
-    return { ok: false, error: getText('movie_night.forum.error_thread_missing', {}, '❌ لم يتم العثور على Thread بهذا المعرف.'), lines: [] };
-  }
-  const thread = channel as ThreadChannel;
-  if (thread.archived) await thread.setArchived(false, 'Movie suggestions panel').catch(() => {});
-  if (thread.locked) await thread.setLocked(false, 'Movie suggestions panel').catch(() => {});
+  const resolved = await resolveForumThread(client, rawId);
+  if (!resolved.thread) return { ok: false, error: resolved.error, lines: [] };
+  const thread = resolved.thread;
 
   const category = await getMovieCategory(categoryId);
   const section = await getForumSection(categoryId);

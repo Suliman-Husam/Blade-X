@@ -204,6 +204,9 @@ export const TEXT_REGISTRY: TextDef[] = [
   { key: 'movie_night.forum.image_failed', category: 'movie_night', description: 'فشل إرسال صورة القسم', defaultValue: '⚠️ تعذّر إرسال صورة القسم.', componentType: 'ephemeral' },
   { key: 'movie_night.forum.error_invalid_thread', category: 'movie_night', description: 'Thread ID غير صالح', defaultValue: '❌ Thread ID غير صالح.', componentType: 'ephemeral' },
   { key: 'movie_night.forum.error_thread_missing', category: 'movie_night', description: 'Thread غير موجود', defaultValue: '❌ لم يتم العثور على Thread بهذا المعرف.', componentType: 'ephemeral' },
+  { key: 'movie_night.forum.error_thread_missing_detail', category: 'movie_night', description: 'Thread غير موجود (تفاصيل)', defaultValue: '❌ لم يتم العثور على Thread بهذا المعرف ({id}).\nالسبب من Discord: {reason}\nتأكد أن البوت موجود في السيرفر ويملك صلاحية View Channel على الـ Forum.', variables: ['id', 'reason'], componentType: 'ephemeral' },
+  { key: 'movie_night.forum.error_not_thread', category: 'movie_night', description: 'المعرف ليس Thread', defaultValue: '❌ المعرف ({id}) ليس Thread. افتح المنشور نفسه واختر «Copy Thread ID» وليس ID القناة.', variables: ['id', 'type'], componentType: 'ephemeral' },
+  { key: 'movie_night.forum.error_thread_permissions', category: 'movie_night', description: 'صلاحيات ناقصة على Thread', defaultValue: '❌ لا توجد صلاحيات كافية على Thread ({id}).\nالناقص: {missing}', variables: ['id', 'missing'], componentType: 'ephemeral' },
   { key: 'movie_night.suggest.admin_moved', category: 'movie_night', description: 'انتقال إدارة الاقتراحات إلى Dashboard', defaultValue: 'ℹ️ تُدار الاقتراحات الآن من Dashboard → Movie Night Manager.', componentType: 'ephemeral' },
 
   // ===== Movie Night Manager — Poll =====

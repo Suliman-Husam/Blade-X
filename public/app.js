@@ -5191,7 +5191,7 @@ async function mnmSendForumPanel(categoryId, btn) {
       body: JSON.stringify({ threadId, bannerUrl: bannerUrl || null }),
       timeoutMs: 60000,
     });
-    mnmShowModal('Forum Panel', `<ul class="mnm-test-lines">${(res.lines || []).map((l) => `<li>${mnmEsc(l)}</li>`).join('')}</ul>${res.error ? `<div class="panel-desc" style="color:var(--danger)">${mnmEsc(res.error)}</div>` : ''}`);
+    mnmShowModal('Forum Panel', `<ul class="mnm-test-lines">${(res.lines || []).map((l) => `<li>${mnmEsc(l)}</li>`).join('')}</ul>${res.error ? `<div class="panel-desc" style="color:var(--danger);white-space:pre-wrap">${mnmEsc(res.error)}</div>` : ''}`);
   } catch (e) { toast(e.message, 'error'); }
   finally { if (btn && document.contains(btn)) btn.disabled = false; }
 }
