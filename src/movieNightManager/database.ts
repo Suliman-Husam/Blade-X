@@ -216,6 +216,16 @@ export async function initMovieManagerDatabase(): Promise<void> {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS movie_forum_sections (
+      guild_id TEXT NOT NULL,
+      category_id INTEGER NOT NULL,
+      thread_id TEXT,
+      starter_message_id TEXT,
+      panel_message_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (guild_id, category_id)
+    );
   `);
 
   // Keep migrations forward-compatible for databases created by earlier builds.
@@ -635,6 +645,62 @@ export async function listMovieTieEvents(limit = 50, includeTest = false): Promi
     args: [config.guildId, limit],
   });
   return res.rows.map((r) => mapTieEvent(r as RawRow));
+}
+
+// ============================================================
+// Forum suggestion sections
+// ============================================================
+export interface MovieForumSection {
+  guild_id: string;
+  category_id: number;
+  thread_id: string | null;
+  starter_message_id: string | null;
+  panel_message_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+function mapForumSection(r: RawRow): MovieForumSection {
+  return {
+    guild_id: String(r.guild_id), category_id: Number(r.category_id),
+    thread_id: asStr(r.thread_id), starter_message_id: asStr(r.starter_message_id),
+    panel_message_id: asStr(r.panel_message_id),
+    created_at: Number(r.created_at), updated_at: Number(r.updated_at),
+  };
+}
+
+export async function getForumSections(): Promise<MovieForumSection[]> {
+  const res = await dbClient.execute({ sql: 'SELECT * FROM movie_forum_sections WHERE guild_id = ? ORDER BY category_id', args: [config.guildId] });
+  return res.rows.map((r) => mapForumSection(r as RawRow));
+}
+
+export async function getForumSection(categoryId: number): Promise<MovieForumSection | undefined> {
+  const res = await dbClient.execute({ sql: 'SELECT * FROM movie_forum_sections WHERE guild_id = ? AND category_id = ?', args: [config.guildId, categoryId] });
+  const row = res.rows[0];
+  return row ? mapForumSection(row as RawRow) : undefined;
+}
+
+export async function upsertForumSection(data: { categoryId: number; threadId: string | null; starterMessageId: string | null; panelMessageId: string | null }): Promise<void> {
+  const now = Date.now();
+  await dbClient.execute({
+    sql: `INSERT INTO movie_forum_sections (guild_id, category_id, thread_id, starter_message_id, panel_message_id, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(guild_id, category_id) DO UPDATE SET
+            thread_id = excluded.thread_id, starter_message_id = excluded.starter_message_id,
+            panel_message_id = excluded.panel_message_id, updated_at = excluded.updated_at`,
+    args: [config.guildId, data.categoryId, data.threadId, data.starterMessageId, data.panelMessageId, now, now],
+  });
+}
+
+export async function setForumPanelMessage(categoryId: number, panelMessageId: string | null): Promise<void> {
+  await dbClient.execute({
+    sql: 'UPDATE movie_forum_sections SET panel_message_id = ?, updated_at = ? WHERE guild_id = ? AND category_id = ?',
+    args: [panelMessageId, Date.now(), config.guildId, categoryId],
+  });
+}
+
+export async function deleteForumSection(categoryId: number): Promise<void> {
+  await dbClient.execute({ sql: 'DELETE FROM movie_forum_sections WHERE guild_id = ? AND category_id = ?', args: [config.guildId, categoryId] });
 }
 
 // ============================================================

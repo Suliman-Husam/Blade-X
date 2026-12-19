@@ -175,6 +175,15 @@ async function main(): Promise<void> {
   await db.deleteMoviePollDraft(draftId);
   eq('draft deleted', (await db.listMoviePollDrafts()).length, 0);
 
+  section('Forum sections');
+  await db.upsertForumSection({ categoryId: cats[0].id, threadId: 'thread-1', starterMessageId: 'thread-1', panelMessageId: 'panel-1' });
+  eq('forum section saved', (await db.getForumSection(cats[0].id))?.thread_id, 'thread-1');
+  await db.setForumPanelMessage(cats[0].id, 'panel-2');
+  eq('panel message id updated', (await db.getForumSection(cats[0].id))?.panel_message_id, 'panel-2');
+  eq('forum sections listed', (await db.getForumSections()).length, 1);
+  await db.deleteForumSection(cats[0].id);
+  eq('forum section deleted', (await db.getForumSections()).length, 0);
+
   section('History');
   await createMovieSession('Interstellar', null, null, 'admin');
   const history = await db.getMovieHistory(10);

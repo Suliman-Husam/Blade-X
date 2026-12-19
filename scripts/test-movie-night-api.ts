@@ -120,7 +120,7 @@ async function main(): Promise<void> {
   check('preview modal has attendance notice', typeof previewDm.modal?.attendanceNotice === 'string' && previewDm.modal.attendanceNotice.length > 0);
   const embedPreview = await run('preview-suggestion-embed');
   check('preview suggestion embed ok', embedPreview.ok === true && !!embedPreview.embed?.title);
-  check('embed contains real member mention', JSON.stringify(embedPreview.embed?.fields ?? []).includes('<@123456789012345678>'));
+  check('embed contains real member mention', JSON.stringify(embedPreview.embed ?? {}).includes('<@123456789012345678>'));
   const noticePreview = await run('preview-attendance-notice');
   check('preview attendance notice ok', noticePreview.ok === true && typeof noticePreview.text === 'string' && noticePreview.enabled === true);
   const pollPreview = await post('/api/movie-night/poll/preview', {
@@ -177,8 +177,10 @@ async function main(): Promise<void> {
   check('draft deleted', draftDel.body.ok === true && (await get('/api/movie-night/drafts')).body.drafts?.length === 0);
 
   section('Poll creation needs a ready Discord client');
-  const pollCreate = await post('/api/movie-night/poll/create', {});
+  const pollCreate = await post('/api/movie-night/poll/create', { options: [{ movieName: 'Arrival' }, { movieName: 'Dune' }] });
   check('poll create returns 503 without client', pollCreate.status === 503);
+  const forumSetup = await post('/api/movie-night/forum/setup', {});
+  check('forum setup returns 503 without client', forumSetup.status === 503);
 
   section('History');
   const history = await get('/api/movie-night/history');

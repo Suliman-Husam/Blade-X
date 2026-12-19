@@ -23,7 +23,6 @@ export const DEFAULT_MOVIE_MANAGER_CONFIG: MovieManagerConfig = {
     imageUrl: null,
     footerIconUrl: null,
     embedColor: '#8e8e8e',
-    mentionOutside: false,
   },
   poll: {
     channelId: null,

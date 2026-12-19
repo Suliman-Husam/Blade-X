@@ -5,7 +5,7 @@ import { Client, Events, Interaction, MessageFlags, PermissionFlagsBits } from '
 import { getText } from '../textRegistry.js';
 import { getMoviePoll, getDueMoviePolls } from './database.js';
 import { closeMoviePoll, resumeMoviePolls, handlePollVote } from './poll.js';
-import { handleSuggestButton, handleSuggestionModal, handleSuggestionAdminButton } from './suggestions.js';
+import { handleSuggestButton, handleSuggestionModal, handleForumSuggestButton } from './suggestions.js';
 import { getMovieManagerConfig } from './config.js';
 
 function parseId(raw: string | undefined): number {
@@ -43,9 +43,13 @@ export function registerMovieNightManager(client: Client): void {
           await handleSuggestButton(interaction, parseId(id.split(':')[2]));
           return;
         }
+        if (id.startsWith('mvm:forum:suggest:')) {
+          await handleForumSuggestButton(interaction, parseId(id.split(':')[3]));
+          return;
+        }
         if (id.startsWith('mvm:sug:')) {
-          const parts = id.split(':');
-          await handleSuggestionAdminButton(interaction, parts[2] ?? '', parseId(parts[3]));
+          // Legacy suggestion cards (pre-forum) keep their buttons working.
+          await interaction.reply({ content: getText('movie_night.suggest.admin_moved', {}, 'ℹ️ تُدار الاقتراحات الآن من Dashboard → Movie Night Manager.'), flags: MessageFlags.Ephemeral });
           return;
         }
         if (id.startsWith('mvm:vote:')) {
@@ -71,8 +75,8 @@ export function registerMovieNightManager(client: Client): void {
         }
       }
 
-      if (interaction.isModalSubmit() && interaction.customId.startsWith('mvm:suggestmodal:')) {
-        await handleSuggestionModal(interaction, parseId(interaction.customId.split(':')[2]));
+      if (interaction.isModalSubmit() && interaction.customId.startsWith('mvm:forum:modal:')) {
+        await handleSuggestionModal(interaction, parseId(interaction.customId.split(':')[3]));
         return;
       }
     } catch (e) {

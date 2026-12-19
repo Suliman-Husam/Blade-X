@@ -18,9 +18,10 @@ import {
   deleteMovieSuggestion, getRecentMoviePolls, getMovieHistory,
   listMovieTieEvents, createMovieTieEvent, getMovieTieEvent as _getTie,
   listMoviePollDrafts, getMoviePollDraft, saveMoviePollDraft, deleteMoviePollDraft,
+  getForumSections,
 } from './database.js';
 import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, emojiBarForPercent, cleanPollLine } from './poll.js';
-import { refreshSuggestionCard, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion } from './suggestions.js';
+import { deleteSuggestionMessage, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion, setupForumSections, resendForumPanel } from './suggestions.js';
 import { buildRoulette } from './roulette.js';
 
 // ============================================================
@@ -63,6 +64,7 @@ async function getManagerSnapshot(): Promise<Record<string, unknown>> {
     getActiveMovieSession(),
     listMoviePollDrafts(),
   ]);
+  const forumSections = await getForumSections();
   const pollViews = await Promise.all(polls.map((p) => getPollDashboardView(p)));
   const texts = listAllTexts().filter((t) => t.category === 'movie_night' || t.category === 'movie_manager');
   const emojis = getAllEmojisResolved();
@@ -72,6 +74,7 @@ async function getManagerSnapshot(): Promise<Record<string, unknown>> {
     config: getMovieManagerConfig(),
     categories,
     categoryState: state,
+    forumSections,
     suggestions,
     polls: pollViews,
     pollRows: polls,
@@ -242,17 +245,38 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
       const suggestion = await getMovieSuggestion(id);
       if (!suggestion) { jsonErr(res, 404, 'not found'); return; }
       await updateMovieSuggestionStatus(id, status as any, sessionUser(req).id ?? null);
-      const c = client();
-      if (c) await refreshSuggestionCard(c, id).catch(() => {});
       res.json({ ok: true, suggestion: await getMovieSuggestion(id) });
     } catch (e: any) { jsonErr(res, 500, e?.message ?? 'failed'); }
   });
 
   app.delete('/api/movie-night/suggestions/:id', requireAuth, async (req, res) => {
     try {
-      await deleteMovieSuggestion(Number(req.params.id));
+      const id = Number(req.params.id);
+      const suggestion = await getMovieSuggestion(id);
+      if (suggestion) {
+        const c = client();
+        if (c && c.isReady()) await deleteSuggestionMessage(c, suggestion).catch(() => {});
+      }
+      await deleteMovieSuggestion(id);
       res.json({ ok: true });
     } catch (e: any) { jsonErr(res, 500, e?.message ?? 'failed'); }
+  });
+
+  // ============================================================
+  // Forum suggestion sections
+  // ============================================================
+  app.post('/api/movie-night/forum/setup', requireAuth, async (_req, res) => {
+    const c = client();
+    if (!c || !c.isReady()) { jsonErr(res, 503, 'البوت غير جاهز'); return; }
+    try { res.json(await setupForumSections(c)); }
+    catch (e: any) { console.error('[Blade X][movie-manager] forum setup:', e); jsonErr(res, 500, e?.message ?? 'failed'); }
+  });
+
+  app.post('/api/movie-night/forum/panel/:categoryId', requireAuth, async (req, res) => {
+    const c = client();
+    if (!c || !c.isReady()) { jsonErr(res, 503, 'البوت غير جاهز'); return; }
+    try { res.json(await resendForumPanel(c, Number(req.params.categoryId))); }
+    catch (e: any) { jsonErr(res, 500, e?.message ?? 'failed'); }
   });
 
   // ============================================================

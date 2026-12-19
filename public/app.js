@@ -4946,7 +4946,6 @@ function mnmRender() {
     <div class="panel mnm-toolbar">
       <div class="mnm-toolbar-main">
         <div>
-          <div class="panel-title">🎬 Movie Night Manager</div>
           <div class="panel-desc" style="margin:6px 0 0">
             الفئة الحالية: <strong>${mnmEsc(current)}</strong> · الفئة القادمة: <strong>${mnmEsc(next)}</strong>
             ${active ? ` · جلسة نشطة: <strong>${mnmEsc(active.movie_name)}</strong>` : ''}
@@ -5081,10 +5080,10 @@ function mnmTabSuggestions() {
   const s = mnmData.config.suggestions;
   const list = mnmData.suggestions || [];
   const statusBadge = (st) => st === 'approved' ? 'success' : st === 'rejected' ? 'danger' : 'warn';
-  return mnmPanel('⚙️ Movie Suggestion Settings', `
+  return mnmPanel('⚙️ Forum Suggestion Settings', `
       ${mnmRow('Enable / Disable Suggestions', mnmCheckbox('suggestions.enabled', s.enabled, 'تفعيل نظام الاقتراحات'))}
-      ${mnmRow('Suggestions Channel', mnmChannelSelect('suggestions.channelId', s.channelId, [0]))}
-      ${mnmRow('Test Channel (Playground)', mnmChannelSelect('suggestions.testChannelId', s.testChannelId, [0]), 'لا يُرسل الاختبار إلى قناة الاقتراحات الحقيقية إن كانت مضبوطة.')}
+      ${mnmRow('Forum Channel', mnmChannelSelect('suggestions.channelId', s.channelId, [15]))}
+      ${mnmRow('Test Channel (Playground)', mnmChannelSelect('suggestions.testChannelId', s.testChannelId, [0]), 'قناة نصية لاختبار الرسالة — لا يُرسل الاختبار إلى قناة الاقتراحات الحقيقية.')}
       ${mnmRow('Maximum Suggestions Per Member', `${mnmNumberInput('suggestions.maxPerMember', s.maxPerMember, 0, 25)} <span class="mnm-vars">0 = بلا حد</span>`)}
       ${mnmRow('Required Movie Name', '<span class="badge success">إجباري دائمًا</span>')}
       ${mnmRow('Why This Movie?', '<span class="badge success">إجباري دائمًا (متعدد الأسطر)</span>')}
@@ -5093,12 +5092,11 @@ function mnmTabSuggestions() {
       ${mnmRow('Attendance Notice', mnmCheckbox('suggestions.attendanceNoticeEnabled', s.attendanceNoticeEnabled, 'عرض التنبيه داخل Modal'))}
       ${mnmRow('Display Member Avatar', mnmCheckbox('suggestions.displayMemberAvatar', s.displayMemberAvatar, 'استخدام صورة العضو كـ Thumbnail'))}
       ${mnmRow('Use Category Color', mnmCheckbox('suggestions.useCategoryColor', s.useCategoryColor, 'لون Embed من الفئة'))}
-      ${mnmRow('Mention Outside Embed', mnmCheckbox('suggestions.mentionOutside', s.mentionOutside, 'منشن إضافي خارج Embed (معطّل افتراضيًا)'))}
       ${mnmRow('Suggestion Thumbnail URL', `<input type="text" id="mnm-sug-thumbnail" data-mnm-path="suggestions.thumbnailUrl" data-mnm-type="nullable" value="${mnmEsc(s.thumbnailUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-thumbnail')">`)}
       ${mnmRow('Suggestion Main Image URL', `<input type="text" id="mnm-sug-image" data-mnm-path="suggestions.imageUrl" data-mnm-type="nullable" value="${mnmEsc(s.imageUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-image')">`)}
-      ${mnmRow('Footer Icon URL', `<input type="text" data-mnm-path="suggestions.footerIconUrl" data-mnm-type="nullable" value="${mnmEsc(s.footerIconUrl || '')}" placeholder="https://...">`)}
       ${mnmRow('Embed Color', `<input type="color" data-mnm-path="suggestions.embedColor" value="${mnmEsc(s.embedColor)}">`)}
     `, 'كل الرسائل والإيموجيات أدناه مرتبطة مباشرة بـ Text Customizer و Emoji Manager.')
+    + mnmForumSectionsPanel()
     + mnmPanel('🔘 Suggestion Button & Modal', `
       ${mnmTextRow('movie_night.suggest.button')}
       ${mnmEmojiRow('movie_suggest')}
@@ -5117,12 +5115,13 @@ function mnmTabSuggestions() {
         'error_duplicate_other', 'error_invalid', 'error_channel',
       ].map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join(''))}
       ${mnmDetails('Suggestion Embed', [
-        'embed_title', 'embed_description', 'embed_field_movie_name', 'embed_field_movie',
-        'embed_field_category_name', 'embed_field_category', 'embed_field_submitter_name',
-        'embed_field_submitter', 'embed_field_reason_name', 'embed_field_reason', 'embed_footer',
-      ].map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join(''))}
-      ${mnmDetails('Admin buttons', ['btn_approve', 'btn_reject', 'btn_pending', 'btn_delete']
-        .map((k) => mnmTextRow(`movie_night.suggest.${k}`)).join('') + ['movie_approve', 'movie_reject', 'movie_pending', 'movie_delete'].map((k) => mnmEmojiRow(k)).join(''))}
+        'forum.embed_title', 'forum.embed_member', 'forum.embed_category', 'forum.embed_movie',
+        'forum.embed_reason', 'forum.embed_footer',
+      ].map((k) => mnmTextRow(`movie_night.${k}`)).join(''))}
+      ${mnmDetails('Forum Panel & Sections', [
+        'forum.panel_title', 'forum.panel_button', 'forum.panel_footer', 'forum.section_name',
+        'forum.section_title', 'forum.section_description',
+      ].map((k) => mnmTextRow(`movie_night.${k}`)).join(''))}
       ${mnmDetails('Admin colors', mnmColorRow('color.movie_suggestion'))}
     `)
     + mnmPanel('🎨 Preview', `<div class="btn-row">
@@ -5154,6 +5153,48 @@ async function mnmSuggestionAction(id, action) {
     if (action === 'delete') await api(`/api/movie-night/suggestions/${id}`, { method: 'DELETE' });
     else await api(`/api/movie-night/suggestions/${id}/status`, { method: 'POST', body: JSON.stringify({ status: action }) });
     toast('✅ تم التحديث', 'success');
+    await pageMovieManager();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// ===== Forum sections =====
+function mnmForumSectionsPanel() {
+  const sections = mnmData.forumSections || [];
+  const cats = [...(mnmData.categories || [])].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const byCat = new Map(sections.map((s) => [s.category_id, s]));
+  return mnmPanel('🗂️ Forum Sections', `
+    <div class="panel-desc">كل فئة لها منشور دائم داخل الـ Forum، ولوحة التحكم تُعاد دائمًا أسفل القسم بعد كل اقتراح (Sticky في الأسفل).</div>
+    <div class="btn-row"><button class="btn-primary" onclick="mnmSetupForum(this)">🛠️ Create / Refresh Forum Sections</button></div>
+    <table class="table" style="margin-top:10px"><thead><tr><th>الفئة</th><th>Thread</th><th>Panel</th><th>آخر تحديث</th><th></th></tr></thead><tbody>
+      ${cats.map((c) => {
+        const sec = byCat.get(c.id);
+        return `<tr>
+          <td>${mnmEsc(mnmEmojiValue(c.emoji_key))} ${mnmEsc(c.name)}</td>
+          <td><code>${sec?.thread_id ? mnmEsc(sec.thread_id) : '—'}</code></td>
+          <td><code>${sec?.panel_message_id ? mnmEsc(sec.panel_message_id) : '—'}</code></td>
+          <td>${sec ? formatDate(sec.updated_at) : '—'}</td>
+          <td>${sec?.thread_id ? `<button class="btn-secondary" onclick="mnmResendPanel(${c.id})">📨 Re-send Panel</button>` : ''}</td>
+        </tr>`;
+      }).join('')}
+    </tbody></table>
+  `);
+}
+
+async function mnmSetupForum(btn) {
+  if (mnmDirty && !(await confirmModal('تأكيد', 'لديك تغييرات غير محفوظة. احفظها أولًا إن كانت تخص القناة أو النصوص. متابعة؟'))) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/movie-night/forum/setup', { method: 'POST', body: '{}', timeoutMs: 60000 });
+    mnmShowModal('Forum Sections Setup', `<ul class="mnm-test-lines">${(res.lines || []).map((l) => `<li>${mnmEsc(l)}</li>`).join('')}</ul>${res.error ? `<div class="panel-desc" style="color:var(--danger)">${mnmEsc(res.error)}</div>` : ''}`);
+    await pageMovieManager();
+  } catch (e) { toast(e.message, 'error'); }
+  finally { if (btn && document.contains(btn)) btn.disabled = false; }
+}
+
+async function mnmResendPanel(categoryId) {
+  try {
+    const res = await api(`/api/movie-night/forum/panel/${categoryId}`, { method: 'POST', body: '{}', timeoutMs: 30000 });
+    toast(res.ok ? '✅ تمت إعادة إرسال اللوحة' : (res.error || 'فشل'), res.ok ? 'success' : 'error');
     await pageMovieManager();
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -5254,12 +5295,8 @@ function mnmTabPoll() {
     `)
     + mnmPanel('📊 Results & Messages', `
       ${mnmTextRow('movie_night.poll.result_line')}
-      ${mnmTextRow('movie_night.poll.winner_line')}
-      ${mnmTextRow('movie_night.poll.winner_method_roulette')}
-      ${mnmTextRow('movie_night.poll.winner_method_votes')}
-      ${mnmTextRow('movie_night.poll.tie_no_winner')}
       ${mnmTextRow('movie_night.poll.no_votes_received')}
-      ${mnmTextRow('movie_night.poll.closed_notice')}
+      ${mnmTextRow('movie_night.poll.tie_no_winner')}
       ${mnmTextRow('movie_night.poll.results_announcement')}
       ${mnmDetails('Vote feedback', ['vote_success', 'vote_changed', 'vote_same', 'error_closed', 'error_changes_disabled', 'error_invalid_option', 'error_not_found', 'error_no_channel', 'error_channel_missing', 'error_min_movies', 'error_max_movies'].map((k) => mnmTextRow(`movie_night.poll.${k}`)).join(''))}
     `);

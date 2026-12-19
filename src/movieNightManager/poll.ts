@@ -181,20 +181,7 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
       container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(getText('movie_night.poll.tie_no_winner', { movies: render.tieMovies.join(' · ') }, '🤝 **Tie Detected!** {movies}\nلم يتم اختيار فائز بعد.')),
       );
-    } else if (render.winnerMovie) {
-      container.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(getText('movie_night.poll.winner_line', {
-          movie: render.winnerMovie,
-          emoji: getEmoji('movie_winner', '🏆'),
-          method: render.winnerFromRoulette
-            ? getText('movie_night.poll.winner_method_roulette', {}, 'عبر عجلة الحظ')
-            : getText('movie_night.poll.winner_method_votes', {}, 'بالأغلبية'),
-        }, '{emoji} الفيلم الفائز: **{movie}** ({method})')),
-      );
     }
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(getText('movie_night.poll.closed_notice', { full: parseFullTimestamp(poll.closed_at ?? Date.now()) }, '🔒 تم إغلاق التصويت {full}')),
-    );
   }
 
   if (render.phase === 'open') {
@@ -545,9 +532,8 @@ async function finalizeClosedPoll(
               ? getText('movie_night.poll.results_announcement', { movie: winnerMovie, votes: String(results.totalVotes) }, '🏆 انتهى التصويت! الفائز: **{movie}**')
               : getText('movie_night.poll.tie_no_winner', { movies: (tieMovies ?? []).join(' · ') }, '🤝 تعادل: {movies}');
           const embed = new EmbedBuilder()
-            .setColor(pollAccent(poll))
-            .setDescription(summary.slice(0, 4000))
-            .setTimestamp();
+            .setColor(0xffffff)
+            .setDescription(summary.slice(0, 4000));
           const ann = await channel.send({
             content: poll.results_role_id ? `<@&${poll.results_role_id}>` : undefined,
             embeds: [embed],

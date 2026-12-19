@@ -18,7 +18,6 @@ export interface SuggestionSettings {
   imageUrl: string | null;
   footerIconUrl: string | null;
   embedColor: string;
-  mentionOutside: boolean;
 }
 
 export interface PollSettings {

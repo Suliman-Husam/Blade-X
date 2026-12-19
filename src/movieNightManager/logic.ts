@@ -395,7 +395,6 @@ export function validateMovieManagerConfig(raw: unknown, fallback: MovieManagerC
     imageUrl: url(s.imageUrl, clone.suggestions.imageUrl),
     footerIconUrl: url(s.footerIconUrl, clone.suggestions.footerIconUrl),
     embedColor: typeof s.embedColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.embedColor) ? s.embedColor : clone.suggestions.embedColor,
-    mentionOutside: bool(s.mentionOutside, clone.suggestions.mentionOutside),
   };
 
   const p = (input.poll ?? {}) as Partial<MovieManagerConfig['poll']>;
