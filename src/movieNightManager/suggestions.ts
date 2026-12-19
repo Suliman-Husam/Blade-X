@@ -6,7 +6,7 @@ import {
   Client, ButtonInteraction, ModalSubmitInteraction, TextChannel, ThreadChannel,
   ForumChannel, ChannelType, User, MessageFlags, ThreadAutoArchiveDuration,
   ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
-  TextDisplayBuilder, ActionRowBuilder, ContainerBuilder, SeparatorBuilder,
+  TextDisplayBuilder, ActionRowBuilder, ContainerBuilder, SeparatorBuilder, AttachmentBuilder,
 } from 'discord.js';
 import { config } from '../config.js';
 import { getText } from '../textRegistry.js';
@@ -19,7 +19,7 @@ import {
   createMovieSuggestion, getMovieSuggestion,
   setSuggestionMessage, getMovieCategory, listMovieSuggestions, getMovieCategories,
   getLatestUserSuggestionInCategory,
-  getForumSection, getForumSections, upsertForumSection, setForumPanelMessage,
+  getForumSection, getForumSections, upsertForumSection, setForumPanelMessage, setForumInfoMessage,
   type MovieForumSection,
 } from './database.js';
 import type { MovieCategory, MovieSuggestion } from './types.js';
@@ -281,16 +281,41 @@ function getColorSafe(): number {
   return 0x8e8e8e;
 }
 
-function buildSectionStarter(category: MovieCategory): EmbedBuilder {
+/** Downloads a section background so it can be sent as a standalone image message. */
+async function fetchImageBuffer(url: string): Promise<{ buffer: Buffer; ext: string } | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const type = res.headers.get('content-type') ?? '';
+    if (!type.startsWith('image/')) return null;
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > 8 * 1024 * 1024) return null;
+    const ext = type.includes('png') ? 'png' : type.includes('gif') ? 'gif' : type.includes('webp') ? 'webp' : 'jpg';
+    return { buffer, ext };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The section post starts with the image ALONE (before the info embed and the panel).
+ * Falls back to an image-only embed, then to plain text when no image is configured.
+ */
+async function buildSectionStarterPayload(category: MovieCategory): Promise<{ content?: string; embeds?: EmbedBuilder[]; files?: AttachmentBuilder[] }> {
+  if (category.banner_url && isValidHttpUrl(category.banner_url)) {
+    const img = await fetchImageBuffer(category.banner_url);
+    if (img) return { files: [new AttachmentBuilder(img.buffer, { name: `section-${category.id}.${img.ext}` })] };
+    return { embeds: [new EmbedBuilder().setColor(categoryColor(category)).setImage(category.banner_url)] };
+  }
+  return { content: getText('movie_night.forum.section_name', { category: category.name }, '{category} Suggestions').slice(0, 2000) };
+}
+
+function buildSectionInfo(category: MovieCategory): EmbedBuilder {
   const emoji = categoryEmoji(category);
-  const embed = new EmbedBuilder()
+  return new EmbedBuilder()
     .setColor(categoryColor(category))
     .setTitle(getText('movie_night.forum.section_title', { category: category.name, emoji }, '{emoji} {category} Suggestions').slice(0, 256))
     .setDescription(getText('movie_night.forum.section_description', { category: category.name }, 'اقترح أفلام {category} للسهرة القادمة من الزر في الأسفل.').slice(0, 4000));
-  if (category.banner_url && isValidHttpUrl(category.banner_url)) {
-    try { embed.setImage(category.banner_url); } catch { /* ignore */ }
-  }
-  return embed;
 }
 
 export function buildForumSuggestionEmbed(suggestion: MovieSuggestion, category: MovieCategory | null, user: User | { id: string; displayAvatarURL: (o?: any) => string }): EmbedBuilder {
@@ -409,9 +434,10 @@ export async function setupForumSections(client: Client): Promise<ForumSetupResu
     if (!thread) {
       const tag = freshTags.find((t) => t.name === category.name.slice(0, 20));
       try {
+        const starterPayload = await buildSectionStarterPayload(category);
         const created = await forum.threads.create({
           name: getText('movie_night.forum.section_name', { category: category.name }, '{category} Suggestions').slice(0, 100),
-          message: { embeds: [buildSectionStarter(category)] },
+          message: starterPayload as any,
           appliedTags: tag ? [tag.id] : [],
           autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
           reason: 'Blade X movie suggestions section',
@@ -426,16 +452,42 @@ export async function setupForumSections(client: Client): Promise<ForumSetupResu
       }
     } else {
       lines.push(getText('movie_night.forum.section_exists', { category: category.name }, 'ℹ️ القسم موجود: {category}'));
-    }
-    // Keep the section starter in sync with name/emoji/banner changes.
-    if (thread) {
+      // Keep the standalone section image in sync with the configured URL.
       try {
         const starter = await thread.fetchStarterMessage().catch(() => null);
-        if (starter) await starter.edit({ embeds: [buildSectionStarter(category)] });
+        if (starter) {
+          const payload = await buildSectionStarterPayload(category);
+          await starter.edit({
+            content: payload.content ?? null,
+            embeds: payload.embeds ?? [],
+            files: payload.files,
+            attachments: [],
+          } as any);
+        }
       } catch (e) {
         console.warn('[Blade X][movie-manager] ⚠️ could not update section starter:', e);
       }
     }
+
+    // Section info embed comes after the standalone image and before the panel.
+    if (thread) {
+      try {
+        const freshSection = await getForumSection(category.id);
+        const info = buildSectionInfo(category);
+        const existingInfo = freshSection?.info_message_id
+          ? await thread.messages.fetch(freshSection.info_message_id).catch(() => null)
+          : null;
+        if (existingInfo) {
+          await existingInfo.edit({ embeds: [info] });
+        } else {
+          const sentInfo = await thread.send({ embeds: [info] });
+          await setForumInfoMessage(category.id, sentInfo.id);
+        }
+      } catch (e) {
+        console.warn('[Blade X][movie-manager] ⚠️ could not send section info:', e);
+      }
+    }
+
     const panelId = await queuePanelRefresh(client, category.id);
     lines.push(panelId ? getText('movie_night.forum.panel_sent', { category: category.name }, '✅ لوحة التحكم أُرسلت أسفل قسم {category}.') : getText('movie_night.forum.panel_failed', { category: category.name }, '⚠️ تعذّر إرسال لوحة قسم {category}.'));
   }

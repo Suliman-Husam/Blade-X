@@ -226,6 +226,7 @@ export async function initMovieManagerDatabase(): Promise<void> {
       category_id INTEGER NOT NULL,
       thread_id TEXT,
       starter_message_id TEXT,
+      info_message_id TEXT,
       panel_message_id TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
@@ -240,6 +241,7 @@ export async function initMovieManagerDatabase(): Promise<void> {
   await ensureColumn('movie_poll_options', 'emoji', 'TEXT');
   await ensureColumn('movie_categories', 'color', "TEXT DEFAULT '#8e8e8e'");
   await ensureColumn('movie_categories', 'banner_url', 'TEXT');
+  await ensureColumn('movie_forum_sections', 'info_message_id', 'TEXT');
 
   const count = await dbClient.execute('SELECT COUNT(*) AS c FROM movie_categories');
   const total = Number(count.rows[0]?.c ?? 0);
@@ -671,6 +673,7 @@ export interface MovieForumSection {
   category_id: number;
   thread_id: string | null;
   starter_message_id: string | null;
+  info_message_id: string | null;
   panel_message_id: string | null;
   created_at: number;
   updated_at: number;
@@ -680,6 +683,7 @@ function mapForumSection(r: RawRow): MovieForumSection {
   return {
     guild_id: String(r.guild_id), category_id: Number(r.category_id),
     thread_id: asStr(r.thread_id), starter_message_id: asStr(r.starter_message_id),
+    info_message_id: asStr(r.info_message_id),
     panel_message_id: asStr(r.panel_message_id),
     created_at: Number(r.created_at), updated_at: Number(r.updated_at),
   };
@@ -696,15 +700,23 @@ export async function getForumSection(categoryId: number): Promise<MovieForumSec
   return row ? mapForumSection(row as RawRow) : undefined;
 }
 
-export async function upsertForumSection(data: { categoryId: number; threadId: string | null; starterMessageId: string | null; panelMessageId: string | null }): Promise<void> {
+export async function upsertForumSection(data: { categoryId: number; threadId: string | null; starterMessageId: string | null; infoMessageId?: string | null; panelMessageId: string | null }): Promise<void> {
   const now = Date.now();
   await dbClient.execute({
-    sql: `INSERT INTO movie_forum_sections (guild_id, category_id, thread_id, starter_message_id, panel_message_id, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+    sql: `INSERT INTO movie_forum_sections (guild_id, category_id, thread_id, starter_message_id, info_message_id, panel_message_id, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(guild_id, category_id) DO UPDATE SET
             thread_id = excluded.thread_id, starter_message_id = excluded.starter_message_id,
+            info_message_id = COALESCE(excluded.info_message_id, movie_forum_sections.info_message_id),
             panel_message_id = excluded.panel_message_id, updated_at = excluded.updated_at`,
-    args: [config.guildId, data.categoryId, data.threadId, data.starterMessageId, data.panelMessageId, now, now],
+    args: [config.guildId, data.categoryId, data.threadId, data.starterMessageId, data.infoMessageId ?? null, data.panelMessageId, now, now],
+  });
+}
+
+export async function setForumInfoMessage(categoryId: number, messageId: string | null): Promise<void> {
+  await dbClient.execute({
+    sql: 'UPDATE movie_forum_sections SET info_message_id = ?, updated_at = ? WHERE guild_id = ? AND category_id = ?',
+    args: [messageId, Date.now(), config.guildId, categoryId],
   });
 }
 
