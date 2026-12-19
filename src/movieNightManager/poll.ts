@@ -5,14 +5,14 @@ import {
   Client, ButtonInteraction, TextChannel, MessageFlags,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SectionBuilder,
   ThumbnailBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, EmbedBuilder,
 } from 'discord.js';
 import { config } from '../config.js';
 import { getText } from '../textRegistry.js';
 import { getEmoji } from '../emojiRegistry.js';
 import { getColor } from '../textRegistry.js';
 import { getMovieManagerConfig } from './config.js';
-import { isValidHttpUrl, computePollResults, normalizeMovieKey, type RandomIntFn } from './logic.js';
+import { isValidHttpUrl, computePollResults, normalizeMovieKey, buildEmojiBar, type RandomIntFn } from './logic.js';
 import {
   getMoviePoll, getMoviePollOptions, getMoviePollVotes, getMovieVote,
   saveMovieVote, markMoviePollClosed, setMoviePollOptionVotes, setMoviePollWinner,
@@ -32,6 +32,18 @@ export function parseFullTimestamp(ms: number): string { return `<t:${Math.floor
 function optionEmoji(index: number, option?: MoviePollOption | null): string {
   if (option?.emoji && option.emoji.trim()) return option.emoji.trim();
   return getEmoji(`poll_option_${index + 1}`, getEmoji('movie_poll', '🗳️'));
+}
+
+/** 5-slot custom emoji progress bar (LTR-isolated so Arabic can't flip it). */
+export function emojiBarForPercent(percent: number): string {
+  return buildEmojiBar(percent, {
+    fullLeft: getEmoji('bar_full_left', '█'),
+    fullMid: getEmoji('bar_full_mid', '█'),
+    fullRight: getEmoji('bar_full_right', '█'),
+    emptyLeft: getEmoji('bar_empty_left', '░'),
+    emptyMid: getEmoji('bar_empty_mid', '░'),
+    emptyRight: getEmoji('bar_empty_right', '░'),
+  });
 }
 
 function pollAccent(poll?: MoviePoll | null): number {
@@ -123,15 +135,13 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
   const title = design.title || getText('movie_night.poll.title', {}, '## 🎬 Movie Night Vote');
   addImageSection(container, title, design.thumbnailUrl ?? cfg.poll.thumbnailUrl);
 
-  const desc = design.description ?? getText('movie_night.poll.description', {}, 'صوّتوا للفيلم القادم! التصويت **سري** — النتائج تظهر فقط بعد الإغلاق.');
-  if (desc) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(desc));
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
 
   if (render.phase === 'open') {
     options.forEach((o, i) => {
       addOptionLine(container, getText('movie_night.poll.option_line', {
-        number: String(i + 1), emoji: optionEmoji(i, o), movie: o.movie_name, year: optionYear(o),
-      }, '`{number}` {emoji} **{movie}**{year}'), render.disableOptionThumbnails ? null : o.poster_url);
+        number: '', emoji: optionEmoji(i, o), movie: o.movie_name, year: optionYear(o),
+      }, '{emoji} **{movie}**{year}'), render.disableOptionThumbnails ? null : o.poster_url);
     });
   } else if (render.results) {
     for (const entry of render.results.entries) {
@@ -139,24 +149,21 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
       const option = idx >= 0 ? options[idx] : null;
       const marker = entry.isWinner && (render.winnerOptionId == null || entry.optionId === render.winnerOptionId) ? getEmoji('movie_winner', '🏆') : '';
       addOptionLine(container, getText('movie_night.poll.result_line', {
-        number: String(entry.position + 1),
+        number: '',
         emoji: optionEmoji(Math.max(0, idx), option),
         movie: entry.movieName,
         year: option ? optionYear(option) : '',
         votes: String(entry.votes),
         percent: String(entry.percent),
-        bar: entry.bar,
+        bar: emojiBarForPercent(entry.percent),
         winner: marker,
-      }, '`{number}` {emoji} **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}'), render.disableOptionThumbnails ? null : option?.poster_url ?? null);
+      }, '{emoji} **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}'), render.disableOptionThumbnails ? null : option?.poster_url ?? null);
     }
   }
 
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
 
   if (render.phase === 'open') {
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(getText('movie_night.poll.hidden_notice', {}, '🤫 **النتائج مخفية** حتى انتهاء التصويت. لا يمكن رؤية عدد الأصوات أو النسب الآن.')),
-    );
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(getText('movie_night.poll.closes_at', { relative: parseTimestamp(poll.closes_at), full: parseFullTimestamp(poll.closes_at) }, '⏳ يغلق التصويت {relative} · {full}')),
     );
@@ -185,24 +192,18 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
     );
   }
 
-  addFooter(container, 'movie_night.poll.footer', '-# {botName} · Movie Night Vote');
-
-  const showTimestamp = design.showTimestamp ?? cfg.poll.showTimestamp;
-  if (showTimestamp) {
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`-# <t:${Math.floor(poll.created_at / 1000)}:f>`),
-    );
-  }
-
   if (render.phase === 'open') {
     const rows: ButtonBuilder[][] = [];
     let current: ButtonBuilder[] = [];
     options.forEach((o, i) => {
       const btn = new ButtonBuilder()
         .setCustomId(`mvm:vote:${poll.id}:${o.id}`)
-        .setStyle(ButtonStyle.Secondary)
-        .setLabel(getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}'));
-      try { btn.setEmoji(optionEmoji(i, o)); } catch { /* ignore invalid emoji */ }
+        .setStyle(ButtonStyle.Secondary);
+      const emoji = optionEmoji(i, o);
+      try {
+        if (emoji) btn.setEmoji(emoji);
+        else btn.setLabel(String(i + 1));
+      } catch { btn.setLabel(String(i + 1)); }
       current.push(btn);
       if (current.length === 5) { rows.push(current); current = []; }
     });
@@ -217,9 +218,12 @@ export function buildPollContainer(poll: MoviePoll, options: MoviePollOption[], 
       const btn = new ButtonBuilder()
         .setCustomId(`mvm:vote:${poll.id}:${o.id}`)
         .setStyle(ButtonStyle.Secondary)
-        .setLabel(getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}'))
         .setDisabled(true);
-      try { btn.setEmoji(optionEmoji(i, o)); } catch { /* ignore */ }
+      const emoji = optionEmoji(i, o);
+      try {
+        if (emoji) btn.setEmoji(emoji);
+        else btn.setLabel(String(i + 1));
+      } catch { btn.setLabel(String(i + 1)); }
       current.push(btn);
       if (current.length === 5) { rows.push(current); current = []; }
     });
@@ -301,12 +305,21 @@ export async function createMoviePollAndSend(client: Client, opts: {
   const options = await getMoviePollOptions(pollId);
   if (!poll) return { ok: false, error: 'poll insert failed' };
 
-  let container = buildPollContainer(poll, options, {
-    phase: 'open',
-    announcementMention: poll.announcement_role_id ? `<@&${poll.announcement_role_id}>` : null,
-  });
+  // The announcement role is mentioned in a separate plain message so it is
+  // really outside the poll embed and actually pings (Components V2 has no content).
+  if (poll.announcement_role_id) {
+    try {
+      await channel.send({
+        content: `<@&${poll.announcement_role_id}>`,
+        allowedMentions: { parse: [], roles: [poll.announcement_role_id] },
+      });
+    } catch (e) {
+      console.warn('[Blade X][movie-manager] ⚠️ announcement mention failed:', e);
+    }
+  }
+
+  let container = buildPollContainer(poll, options, { phase: 'open' });
   const allowedMentions: Record<string, unknown> = { parse: [] };
-  if (poll.announcement_role_id) allowedMentions.roles = [poll.announcement_role_id];
 
   try {
     let sent;
@@ -321,7 +334,6 @@ export async function createMoviePollAndSend(client: Client, opts: {
       console.warn('[Blade X][movie-manager] ⚠️ poll send failed, retrying without option thumbnails:', firstError);
       container = buildPollContainer(poll, options, {
         phase: 'open',
-        announcementMention: poll.announcement_role_id ? `<@&${poll.announcement_role_id}>` : null,
         disableOptionThumbnails: true,
       });
       sent = await channel.send({
@@ -522,14 +534,18 @@ async function finalizeClosedPoll(
         const guild = client.guilds.cache.get(config.guildId);
         const channel = guild?.channels.cache.get(poll.channel_id) as TextChannel | undefined;
         if (channel) {
-          const mention = poll.results_role_id ? `<@&${poll.results_role_id}> ` : '';
           const summary = results.noVotes
             ? getText('movie_night.poll.no_votes_received', {}, '**No Votes Received**')
             : winnerMovie
               ? getText('movie_night.poll.results_announcement', { movie: winnerMovie, votes: String(results.totalVotes) }, '🏆 انتهى التصويت! الفائز: **{movie}**')
               : getText('movie_night.poll.tie_no_winner', { movies: (tieMovies ?? []).join(' · ') }, '🤝 تعادل: {movies}');
+          const embed = new EmbedBuilder()
+            .setColor(pollAccent(poll))
+            .setDescription(summary.slice(0, 4000))
+            .setTimestamp();
           const ann = await channel.send({
-            content: `${mention}${summary}`.trim(),
+            content: poll.results_role_id ? `<@&${poll.results_role_id}>` : undefined,
+            embeds: [embed],
             allowedMentions: poll.results_role_id ? { parse: [], roles: [poll.results_role_id] } : { parse: [] },
           });
           await setMoviePollResultsMessage(poll.id, ann.id).catch(() => {});

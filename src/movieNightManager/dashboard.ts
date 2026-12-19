@@ -19,7 +19,7 @@ import {
   listMovieTieEvents, createMovieTieEvent, getMovieTieEvent as _getTie,
   listMoviePollDrafts, getMoviePollDraft, saveMoviePollDraft, deleteMoviePollDraft,
 } from './database.js';
-import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView } from './poll.js';
+import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, emojiBarForPercent } from './poll.js';
 import { refreshSuggestionCard, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion } from './suggestions.js';
 import { buildRoulette } from './roulette.js';
 
@@ -267,25 +267,22 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
       const design = body.design ?? {};
       const closesAt = Date.now() + (Number(body.durationMs) > 0 ? Number(body.durationMs) : getMovieManagerConfig().poll.durationMs);
       const optionLines = options.map((o, i) => getText('movie_night.poll.option_line', {
-        number: String(i + 1),
+        number: '',
         emoji: o.emoji || getEmoji(`poll_option_${i + 1}`, '🎬'),
         movie: String(o.movieName || `Option ${i + 1}`),
         year: o.releaseYear ? ` (${o.releaseYear})` : '',
-      }, '`{number}` {emoji} **{movie}**{year}'));
+      }, '{emoji} **{movie}**{year}'));
       res.json({
         ok: true,
         title: (design.title as string) || getText('movie_night.poll.title', {}, '## 🎬 Movie Night Vote'),
-        description: (design.description as string) ?? getText('movie_night.poll.description', {}, ''),
         authorName: (design.authorName as string) || getMovieManagerConfig().poll.authorName || null,
         authorIconUrl: (design.authorIconUrl as string) || getMovieManagerConfig().poll.authorIconUrl || null,
         footerIconUrl: (design.footerIconUrl as string) || getMovieManagerConfig().poll.footerIconUrl || null,
         thumbnailUrl: (design.thumbnailUrl as string) || getMovieManagerConfig().poll.thumbnailUrl || null,
         imageUrl: (design.imageUrl as string) || getMovieManagerConfig().poll.imageUrl || null,
         options: optionLines,
-        hiddenNotice: getText('movie_night.poll.hidden_notice', {}, ''),
         closesAt: getText('movie_night.poll.closes_at', { relative: `<t:${Math.floor(closesAt / 1000)}:R>`, full: `<t:${Math.floor(closesAt / 1000)}:f>` }, ''),
-        footer: (design.footer as string) || getText('movie_night.poll.footer', { botName: config.botName }, ''),
-        buttons: options.map((_, i) => getText('movie_night.poll.button_label', { number: String(i + 1) }, '{number}')),
+        buttons: options.map((o, i) => o.emoji || getEmoji(`poll_option_${i + 1}`, '🎬')),
         note: 'Preview only — no public poll was created.',
       });
     } catch (e: any) { jsonErr(res, 500, e?.message ?? 'failed'); }
@@ -459,10 +456,10 @@ function dataUrl(mime: string, buf: Buffer): string {
 function resultLines(options: typeof SAMPLE_OPTIONS, votes: Array<{ user_id: string; option_id: number }>): string[] {
   const results = computePollResults(options, votes);
   return results.entries.map((e) => getText('movie_night.poll.result_line', {
-    number: String(e.position + 1), emoji: '', movie: e.movieName,
+    number: '', emoji: getEmoji(`poll_option_${e.position + 1}`, '🎬'), movie: e.movieName,
     year: e.releaseYear ? ` (${e.releaseYear})` : '', votes: String(e.votes),
-    percent: String(e.percent), bar: e.bar, winner: e.isWinner ? '🏆' : '',
-  }, '`{number}` **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}'));
+    percent: String(e.percent), bar: emojiBarForPercent(e.percent), winner: e.isWinner ? '🏆' : '',
+  }, '{emoji} **{movie}**{year}\n{bar} {votes} votes · {percent}% {winner}'));
 }
 
 async function runPlaygroundAction(action: string, req: Request): Promise<Record<string, unknown>> {

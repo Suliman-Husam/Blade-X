@@ -5217,7 +5217,10 @@ function mnmTabPoll() {
   const p = mnmData.config.poll;
   const minutes = Math.round(p.durationMs / 60000);
   const presets = [60, 180, 360, 720, 1440, 2880];
-  return mnmPanel('🗳️ Poll Settings', `
+  return mnmPollBuilderPanel()
+    + mnmPollDraftsPanel()
+    + mnmPollResultsPanel()
+    + mnmPanel('🗳️ Poll Settings', `
       ${mnmRow('Poll Channel', mnmChannelSelect('poll.channelId', p.channelId, [0]))}
       ${mnmRow('Poll Announcement Role', mnmRoleSelect('poll.announcementRoleId', p.announcementRoleId))}
       ${mnmRow('Poll Results Role', mnmRoleSelect('poll.resultsRoleId', p.resultsRoleId))}
@@ -5237,18 +5240,12 @@ function mnmTabPoll() {
       ${mnmRow('Main Image URL', `<input type="text" data-mnm-path="poll.imageUrl" data-mnm-type="nullable" value="${mnmEsc(p.imageUrl || '')}" placeholder="https://...">`)}
       ${mnmRow('Author Name', `<input type="text" data-mnm-path="poll.authorName" data-mnm-type="nullable" value="${mnmEsc(p.authorName || '')}">`)}
       ${mnmRow('Author Icon URL', `<input type="text" data-mnm-path="poll.authorIconUrl" data-mnm-type="nullable" value="${mnmEsc(p.authorIconUrl || '')}" placeholder="https://...">`, 'يُعرض في معاينة Dashboard؛ Components V2 لا يدعم أيقونة Author داخل Discord.')}
-      ${mnmRow('Footer Icon URL', `<input type="text" data-mnm-path="poll.footerIconUrl" data-mnm-type="nullable" value="${mnmEsc(p.footerIconUrl || '')}" placeholder="https://...">`, 'يُعرض في معاينة Dashboard؛ Components V2 لا يدعم أيقونة Footer داخل Discord.')}
-      ${mnmRow('Show Timestamp', mnmCheckbox('poll.showTimestamp', p.showTimestamp, 'عرض الوقت'))}
     `)
     + mnmPanel('🎨 Poll Text & Emojis', `
       ${mnmTextRow('movie_night.poll.title')}
-      ${mnmTextRow('movie_night.poll.description')}
       ${mnmTextRow('movie_night.poll.author')}
       ${mnmTextRow('movie_night.poll.option_line')}
-      ${mnmTextRow('movie_night.poll.hidden_notice')}
       ${mnmTextRow('movie_night.poll.closes_at')}
-      ${mnmTextRow('movie_night.poll.footer')}
-      ${mnmTextRow('movie_night.poll.button_label')}
       ${mnmEmojiRow('movie_poll')}
       ${mnmDetails('Option emojis (1-10)', Array.from({ length: 10 }, (_, i) => mnmEmojiRow(`poll_option_${i + 1}`)).join(''))}
       ${mnmDetails('More emojis', ['movie_hidden', 'movie_tie', 'movie_vote'].map((k) => mnmEmojiRow(k)).join(''))}
@@ -5264,10 +5261,7 @@ function mnmTabPoll() {
       ${mnmTextRow('movie_night.poll.closed_notice')}
       ${mnmTextRow('movie_night.poll.results_announcement')}
       ${mnmDetails('Vote feedback', ['vote_success', 'vote_changed', 'vote_same', 'error_closed', 'error_changes_disabled', 'error_invalid_option', 'error_not_found', 'error_no_channel', 'error_channel_missing', 'error_min_movies', 'error_max_movies'].map((k) => mnmTextRow(`movie_night.poll.${k}`)).join(''))}
-    `)
-    + mnmPollBuilderPanel()
-    + mnmPollDraftsPanel()
-    + mnmPollResultsPanel();
+    `);
 }
 
 function mnmDurationPreset(value) {
@@ -5313,14 +5307,11 @@ function mnmPollBuilderPanel() {
     <div class="form-grid">
       ${mnmRow('Poll Name (internal)', '<input type="text" id="mnm-poll-name" maxlength="100" placeholder="Friday Movie Vote">')}
       ${mnmRow('Title', `<input type="text" id="mnm-poll-title" value="${mnmEsc(mnmTextValue('movie_night.poll.title', '## 🎬 Movie Night Vote'))}">`)}
-      ${mnmRow('Description', `<textarea id="mnm-poll-desc" rows="2">${mnmEsc(mnmTextValue('movie_night.poll.description', ''))}</textarea>`)}
       ${mnmRow('Color', `<input type="color" id="mnm-poll-color" value="${mnmEsc(mnmColorValue('color.movie_poll', '#8e8e8e'))}">`)}
       ${mnmRow('Thumbnail URL', '<input type="text" id="mnm-poll-thumb" placeholder="https://...">')}
       ${mnmRow('Main Image URL', '<input type="text" id="mnm-poll-image" placeholder="https://...">')}
-      ${mnmRow('Footer', `<input type="text" id="mnm-poll-footer" value="${mnmEsc(mnmTextValue('movie_night.poll.footer', 'Blade X · Movie Night Vote'))}">`)}
       ${mnmRow('Author Name', `<input type="text" id="mnm-poll-author" value="${mnmEsc(cfg.authorName || '')}">`)}
       ${mnmRow('Author Icon URL', '<input type="text" id="mnm-poll-author-icon" placeholder="https://...">', 'يظهر في معاينة Dashboard فقط — Components V2 لا يدعم أيقونة Author.')}
-      ${mnmRow('Footer Icon URL', '<input type="text" id="mnm-poll-footer-icon" placeholder="https://...">', 'يظهر في معاينة Dashboard فقط — Components V2 لا يدعم أيقونة Footer.')}
       ${mnmRow('Poll Channel', mnmPlainChannelSelect('mnm-poll-channel', cfg.channelId, [0]))}
       ${mnmRow('Duration', `<select onchange="if(this.value!=='custom' && $('mnm-poll-duration')) $('mnm-poll-duration').value=this.value">
         ${[60, 180, 360, 720, 1440, 2880].map((m) => `<option value="${m}" ${m === minutes ? 'selected' : ''}>${m / 60} Hour${m > 60 ? 's' : ''}</option>`).join('')}
@@ -5329,7 +5320,6 @@ function mnmPollBuilderPanel() {
       <input type="number" id="mnm-poll-duration" min="1" max="10080" value="${minutes}"> دقيقة`)}
       ${mnmRow('Announcement Role', mnmPlainRoleSelect('mnm-poll-announce', cfg.announcementRoleId))}
       ${mnmRow('Results Role', mnmPlainRoleSelect('mnm-poll-results', cfg.resultsRoleId))}
-      ${mnmRow('Show Timestamp', '<label class="switch"><input type="checkbox" id="mnm-poll-timestamp" checked><span class="track"></span></label>')}
     </div>
     <div class="panel-header" style="margin-top:16px"><div class="panel-title" style="font-size:15px">🎬 Poll Options</div>
       <button class="btn-secondary" onclick="mnmAddPollOption()">➕ Add Option</button>
@@ -5406,15 +5396,11 @@ function mnmCollectPollOptions() {
 function mnmCollectBuilderPayload() {
   const design = {
     title: $('mnm-poll-title')?.value.trim() || null,
-    description: $('mnm-poll-desc')?.value.trim() || null,
-    footer: $('mnm-poll-footer')?.value.trim() || null,
     authorName: $('mnm-poll-author')?.value.trim() || null,
     authorIconUrl: $('mnm-poll-author-icon')?.value.trim() || null,
-    footerIconUrl: $('mnm-poll-footer-icon')?.value.trim() || null,
     color: $('mnm-poll-color')?.value || null,
     thumbnailUrl: $('mnm-poll-thumb')?.value.trim() || null,
     imageUrl: $('mnm-poll-image')?.value.trim() || null,
-    showTimestamp: $('mnm-poll-timestamp')?.checked ?? true,
   };
   return {
     design,
@@ -5457,15 +5443,11 @@ function mnmLoadDraft(id) {
   if ($('mnm-poll-name')) $('mnm-poll-name').value = draft.name;
   const d = payload.design || {};
   if ($('mnm-poll-title')) $('mnm-poll-title').value = d.title || '';
-  if ($('mnm-poll-desc')) $('mnm-poll-desc').value = d.description || '';
-  if ($('mnm-poll-footer')) $('mnm-poll-footer').value = d.footer || '';
   if ($('mnm-poll-author')) $('mnm-poll-author').value = d.authorName || '';
   if ($('mnm-poll-author-icon')) $('mnm-poll-author-icon').value = d.authorIconUrl || '';
-  if ($('mnm-poll-footer-icon')) $('mnm-poll-footer-icon').value = d.footerIconUrl || '';
   if ($('mnm-poll-color')) $('mnm-poll-color').value = d.color || '#8e8e8e';
   if ($('mnm-poll-thumb')) $('mnm-poll-thumb').value = d.thumbnailUrl || '';
   if ($('mnm-poll-image')) $('mnm-poll-image').value = d.imageUrl || '';
-  if ($('mnm-poll-timestamp')) $('mnm-poll-timestamp').checked = d.showTimestamp !== false;
   if ($('mnm-poll-channel')) $('mnm-poll-channel').value = payload.channelId || '';
   if ($('mnm-poll-duration')) $('mnm-poll-duration').value = String(Math.max(1, Math.round((payload.durationMs || 3600000) / 60000)));
   if ($('mnm-poll-announce')) $('mnm-poll-announce').value = payload.announcementRoleId || '';
@@ -5722,6 +5704,7 @@ function mnmRenderPlaygroundOutput(action, res) {
 
 function mnmMiniMarkdown(raw) {
   let t = escapeHtml(raw == null ? '' : String(raw));
+  t = t.replace(/&lt;(a?):(\w+):(\d{17,20})&gt;/g, (_m, anim, name, id) => `<img class="mnm-inline-emoji" src="https://cdn.discordapp.com/emojis/${id}.${anim ? 'gif' : 'png'}" alt="${name}">`);
   t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
   t = t.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
   t = t.replace(/\*([^*]+)\*/g, '<i>$1</i>');
@@ -5735,12 +5718,9 @@ function mnmMockVoting(res) {
       ${res.authorName ? `<div class="mnm-mock-author">${res.authorIconUrl ? `<img src="${mnmEsc(res.authorIconUrl)}" class="mnm-embed-footer-icon" onerror="this.style.display='none'">` : ''}${mnmEsc(res.authorName)}</div>` : ''}
       <div class="mnm-mock-title">${mnmMiniMarkdown(res.title || '')}</div>
       ${res.thumbnailUrl ? `<img class="mnm-mock-thumb" src="${mnmEsc(res.thumbnailUrl)}" onerror="this.style.display='none'">` : ''}
-      <div class="mnm-mock-text">${mnmMiniMarkdown(res.description || '')}</div>
       <div class="mnm-mock-options">${(res.options || []).map((o) => `<div>${mnmMiniMarkdown(o)}</div>`).join('')}</div>
-      <div class="mnm-mock-muted">${mnmMiniMarkdown(res.hiddenNotice || '')}</div>
       <div class="mnm-mock-muted">${mnmMiniMarkdown(res.closesAt || '')}</div>
       ${res.imageUrl ? `<img class="mnm-mock-image" src="${mnmEsc(res.imageUrl)}" onerror="this.style.display='none'">` : ''}
-      <div class="mnm-mock-footer">${res.footerIconUrl ? `<img src="${mnmEsc(res.footerIconUrl)}" class="mnm-embed-footer-icon" onerror="this.style.display='none'">` : ''}${mnmEsc(res.footer || '')}</div>
       <div class="mnm-mock-buttons">${(res.buttons || []).map((b) => `<span class="mnm-mock-btn">${mnmEsc(b)}</span>`).join('')}</div>
     </div>
   </div>`;

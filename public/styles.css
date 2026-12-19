@@ -1135,4 +1135,6 @@ button {
 .mnm-mock-input.paragraph { min-height: 64px; }
 .mnm-attendance-box { background: rgba(245, 158, 11, .1); border: 1px solid rgba(245, 158, 11, .45); color: #fbbf24; border-radius: 10px; padding: 12px 14px; font-size: 13px; margin-top: 12px; }
 .mnm-attendance-box.disabled { background: rgba(142, 142, 142, .1); border-color: var(--border); color: var(--text-dim); }
+.mnm-inline-emoji { width: 18px; height: 18px; vertical-align: -4px; margin: 0 1px; }
+.mnm-poll-options .mnm-poll-option-row:nth-child(even) { background: var(--bg-elev-2); }
 @media (max-width: 800px) { .mnm-poll-option-row { flex-direction: column; align-items: stretch; } .mnm-poll-option-row input { width: 100% !important; } }

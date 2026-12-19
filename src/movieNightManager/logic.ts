@@ -201,6 +201,36 @@ export function buildBar(percent: number, width = 10): string {
   return '█'.repeat(filled) + '░'.repeat(Math.max(0, width - filled));
 }
 
+// ===== Emoji progress bar (5 custom emoji slots: left + mids + right) =====
+export interface BarEmojiSet {
+  fullLeft: string;
+  fullMid: string;
+  fullRight: string;
+  emptyLeft: string;
+  emptyMid: string;
+  emptyRight: string;
+}
+
+/**
+ * Builds a 5-slot emoji bar. Slot 0 uses the "left" pieces, the last slot the
+ * "right" pieces and everything in between the "mid" pieces, so the bar always
+ * looks correct in visual left→right order. The whole bar is wrapped in an LTR
+ * isolate (U+2066 … U+2069) so RTL Arabic text around it cannot flip it.
+ */
+export function buildEmojiBar(percent: number, set: BarEmojiSet, slots = 5): string {
+  const n = Math.max(2, Math.floor(slots));
+  const pct = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+  const filled = Math.round((pct / 100) * n);
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const isFull = i < filled;
+    if (i === 0) parts.push(isFull ? set.fullLeft : set.emptyLeft);
+    else if (i === n - 1) parts.push(isFull ? set.fullRight : set.emptyRight);
+    else parts.push(isFull ? set.fullMid : set.emptyMid);
+  }
+  return `\u2066${parts.join('')}\u2069`;
+}
+
 export function computePollResults(
   options: Array<{ id: number; movie_name: string; release_year: number | null; position: number }>,
   votes: Array<{ user_id: string; option_id: number }>,
