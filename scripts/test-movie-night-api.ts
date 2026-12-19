@@ -180,8 +180,8 @@ async function main(): Promise<void> {
   section('Poll creation needs a ready Discord client');
   const pollCreate = await post('/api/movie-night/poll/create', { options: [{ movieName: 'Arrival' }, { movieName: 'Dune' }] });
   check('poll create returns 503 without client', pollCreate.status === 503);
-  const forumSetup = await post('/api/movie-night/forum/setup', {});
-  check('forum setup returns 503 without client', forumSetup.status === 503);
+  const forumPanel = await post('/api/movie-night/forum/panel/1', { threadId: '123456789012345678' });
+  check('forum panel returns 503 without client', forumPanel.status === 503);
 
   section('History');
   const history = await get('/api/movie-night/history');

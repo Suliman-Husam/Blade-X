@@ -200,6 +200,10 @@ export const TEXT_REGISTRY: TextDef[] = [
   { key: 'movie_night.forum.panel_sent', category: 'movie_night', description: 'إرسال اللوحة', defaultValue: '✅ لوحة التحكم أُرسلت أسفل قسم {category}.', variables: ['category'], componentType: 'ephemeral' },
   { key: 'movie_night.forum.panel_failed', category: 'movie_night', description: 'فشل إرسال اللوحة', defaultValue: '⚠️ تعذّر إرسال لوحة قسم {category}.', variables: ['category'], componentType: 'ephemeral' },
   { key: 'movie_night.forum.panel_resent', category: 'movie_night', description: 'إعادة إرسال اللوحة', defaultValue: '✅ تمت إعادة إرسال اللوحة في أسفل القسم.', componentType: 'ephemeral' },
+  { key: 'movie_night.forum.image_sent', category: 'movie_night', description: 'إرسال صورة القسم', defaultValue: '✅ تم إرسال صورة القسم أولًا.', componentType: 'ephemeral' },
+  { key: 'movie_night.forum.image_failed', category: 'movie_night', description: 'فشل إرسال صورة القسم', defaultValue: '⚠️ تعذّر إرسال صورة القسم.', componentType: 'ephemeral' },
+  { key: 'movie_night.forum.error_invalid_thread', category: 'movie_night', description: 'Thread ID غير صالح', defaultValue: '❌ Thread ID غير صالح.', componentType: 'ephemeral' },
+  { key: 'movie_night.forum.error_thread_missing', category: 'movie_night', description: 'Thread غير موجود', defaultValue: '❌ لم يتم العثور على Thread بهذا المعرف.', componentType: 'ephemeral' },
   { key: 'movie_night.suggest.admin_moved', category: 'movie_night', description: 'انتقال إدارة الاقتراحات إلى Dashboard', defaultValue: 'ℹ️ تُدار الاقتراحات الآن من Dashboard → Movie Night Manager.', componentType: 'ephemeral' },
 
   // ===== Movie Night Manager — Poll =====

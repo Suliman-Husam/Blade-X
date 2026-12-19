@@ -13,7 +13,7 @@ export const DEFAULT_MOVIE_MANAGER_CONFIG: MovieManagerConfig = {
     enabled: true,
     channelId: null,
     testChannelId: null,
-    cooldownMs: 60 * 60_000,
+    cooldownMs: 7 * 86_400_000,
     allowDuplicateAcrossMembers: true,
     buttonStyle: 'Secondary',
     attendanceNoticeEnabled: true,

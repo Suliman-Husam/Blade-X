@@ -385,7 +385,7 @@ export function validateMovieManagerConfig(raw: unknown, fallback: MovieManagerC
     enabled: bool(s.enabled, clone.suggestions.enabled),
     channelId: id(s.channelId, clone.suggestions.channelId),
     testChannelId: id(s.testChannelId, clone.suggestions.testChannelId),
-    cooldownMs: Math.round(clampNumber(s.cooldownMs, 0, 7 * 86_400_000, clone.suggestions.cooldownMs)),
+    cooldownMs: Math.round(clampNumber(s.cooldownMs, 0, 90 * 86_400_000, clone.suggestions.cooldownMs)),
     allowDuplicateAcrossMembers: bool(s.allowDuplicateAcrossMembers, clone.suggestions.allowDuplicateAcrossMembers),
     buttonStyle: (['Primary', 'Secondary', 'Success', 'Danger'] as const).includes(s.buttonStyle as any) ? s.buttonStyle as any : clone.suggestions.buttonStyle,
     attendanceNoticeEnabled: bool(s.attendanceNoticeEnabled, clone.suggestions.attendanceNoticeEnabled),

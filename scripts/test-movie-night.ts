@@ -160,7 +160,7 @@ const good = validateMovieManagerConfig({
   poll: { durationMs: 1000, minMovies: 9, maxMovies: 3, thumbnailUrl: 'bad-url' },
   roulette: { segmentColors: ['#zzzzzz'], frames: 100 },
 }, DEFAULT_MOVIE_MANAGER_CONFIG);
-eq('cooldown clamped', good.config.suggestions.cooldownMs, 7 * 86_400_000);
+eq('cooldown clamped', good.config.suggestions.cooldownMs, 90 * 86_400_000);
 eq('button style fallback', good.config.suggestions.buttonStyle, 'Secondary');
 eq('invalid channel id fallback', good.config.suggestions.channelId, null);
 eq('duration clamped', good.config.poll.durationMs, 60_000);

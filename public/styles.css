@@ -1137,4 +1137,8 @@ button {
 .mnm-attendance-box.disabled { background: rgba(142, 142, 142, .1); border-color: var(--border); color: var(--text-dim); }
 .mnm-inline-emoji { width: 18px; height: 18px; vertical-align: -4px; margin: 0 1px; }
 .mnm-poll-options .mnm-poll-option-row:nth-child(even) { background: var(--bg-elev-2); }
+.mnm-thread-list { display: flex; flex-direction: column; gap: 8px; }
+.mnm-thread-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-elev); }
+.mnm-thread-name { min-width: 150px; }
+.mnm-thread-row input[type=text] { flex: 1; min-width: 140px; }
 @media (max-width: 800px) { .mnm-poll-option-row { flex-direction: column; align-items: stretch; } .mnm-poll-option-row input { width: 100% !important; } }

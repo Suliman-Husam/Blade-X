@@ -21,7 +21,7 @@ import {
   getForumSections,
 } from './database.js';
 import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, emojiBarForPercent, cleanPollLine } from './poll.js';
-import { deleteSuggestionMessage, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion, setupForumSections, resendForumPanel } from './suggestions.js';
+import { deleteSuggestionMessage, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion, sendForumPanel } from './suggestions.js';
 import { buildRoulette } from './roulette.js';
 
 // ============================================================
@@ -265,20 +265,20 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
   });
 
   // ============================================================
-  // Forum suggestion sections
+  // Forum suggestion threads (manual Thread IDs)
   // ============================================================
-  app.post('/api/movie-night/forum/setup', requireAuth, async (_req, res) => {
-    const c = client();
-    if (!c || !c.isReady()) { jsonErr(res, 503, 'البوت غير جاهز'); return; }
-    try { res.json(await setupForumSections(c)); }
-    catch (e: any) { console.error('[Blade X][movie-manager] forum setup:', e); jsonErr(res, 500, e?.message ?? 'failed'); }
-  });
-
   app.post('/api/movie-night/forum/panel/:categoryId', requireAuth, async (req, res) => {
     const c = client();
     if (!c || !c.isReady()) { jsonErr(res, 503, 'البوت غير جاهز'); return; }
-    try { res.json(await resendForumPanel(c, Number(req.params.categoryId))); }
-    catch (e: any) { jsonErr(res, 500, e?.message ?? 'failed'); }
+    try {
+      const categoryId = Number(req.params.categoryId);
+      const body = req.body as { threadId?: string; bannerUrl?: string | null };
+      const threadId = String(body.threadId ?? '').trim();
+      const bannerUrl = typeof body.bannerUrl === 'string' && body.bannerUrl.trim() ? body.bannerUrl.trim() : null;
+      if (bannerUrl && !isValidHttpUrl(bannerUrl)) { jsonErr(res, 400, 'رابط الصورة غير صالح'); return; }
+      await dbClient.execute({ sql: 'UPDATE movie_categories SET banner_url = ?, updated_at = ? WHERE id = ?', args: [bannerUrl, Date.now(), categoryId] });
+      res.json(await sendForumPanel(c, categoryId, threadId, bannerUrl));
+    } catch (e: any) { console.error('[Blade X][movie-manager] forum panel:', e); jsonErr(res, 500, e?.message ?? 'failed'); }
   });
 
   // ============================================================
@@ -527,8 +527,8 @@ async function runPlaygroundAction(action: string, req: Request): Promise<Record
     case 'test-suggestion-submission': {
       const c = client();
       if (!c || !c.isReady()) return { ok: false, error: 'البوت غير جاهز' };
-      const channelId = cfg.suggestions.testChannelId ?? cfg.suggestions.channelId;
-      if (!channelId) return { ok: false, error: 'لم تُضبط قناة اختبار/اقتراحات.' };
+      const channelId = cfg.suggestions.testChannelId;
+      if (!channelId) return { ok: false, error: 'لم تُضبط قناة اختبار للاقتراحات.' };
       const userId = sessionUser(req).id;
       if (!userId) return { ok: false, error: 'تعذّر تحديد المستخدم من الجلسة.' };
       return sendTestSuggestion(c, channelId, userId);

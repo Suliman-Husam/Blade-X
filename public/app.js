@@ -5002,6 +5002,7 @@ function mnmCollectConfig() {
     if (el.type === 'checkbox') v = el.checked;
     else if (el.dataset.mnmType === 'number') v = Number(el.value);
     else if (el.dataset.mnmType === 'duration-minutes') v = Math.max(1, Number(el.value)) * 60000;
+    else if (el.dataset.mnmType === 'duration-days') v = Math.max(0, Number(el.value)) * 86400000;
     else if (el.dataset.mnmType === 'nullable') v = el.value ? el.value : null;
     else v = el.value;
     mnmSetPath(cfg, path, v);
@@ -5086,9 +5087,8 @@ function mnmTabSuggestions() {
   const statusBadge = (st) => st === 'approved' ? 'success' : st === 'rejected' ? 'danger' : 'warn';
   return mnmPanel('⚙️ Forum Suggestion Settings', `
       ${mnmRow('Enable / Disable Suggestions', mnmCheckbox('suggestions.enabled', s.enabled, 'تفعيل نظام الاقتراحات'))}
-      ${mnmRow('Forum Channel', mnmChannelSelect('suggestions.channelId', s.channelId, [15]))}
-      ${mnmRow('Test Channel (Playground)', mnmChannelSelect('suggestions.testChannelId', s.testChannelId, [0]), 'قناة نصية لاختبار الرسالة — لا يُرسل الاختبار إلى قناة الاقتراحات الحقيقية.')}
-      ${mnmRow('Member Cooldown Per Section (minutes)', `<input type="number" min="0" max="10080" data-mnm-path="suggestions.cooldownMs" data-mnm-type="duration-minutes" value="${Math.round(s.cooldownMs / 60000)}"> <span class="mnm-vars">0 = بدون Cooldown · يظهر للعضو عداد تنازلي عند الانتظار</span>`)}
+      ${mnmRow('Test Channel (Playground)', mnmChannelSelect('suggestions.testChannelId', s.testChannelId, [0]), 'قناة نصية لاختبار الرسالة — لا يُرسل الاختبار إلى أقسام الـ Forum الحقيقية.')}
+      ${mnmRow('Member Cooldown Per Section (days)', `<input type="number" min="0" max="90" step="0.5" data-mnm-path="suggestions.cooldownMs" data-mnm-type="duration-days" value="${Number((s.cooldownMs / 86400000).toFixed(2))}"> <span class="mnm-vars">0 = بدون Cooldown · الافتراضي 7 أيام · يظهر للعضو عداد تنازلي عند الانتظار</span>`)}
       ${mnmRow('Required Movie Name', '<span class="badge success">إجباري دائمًا</span>')}
       ${mnmRow('Why This Movie?', '<span class="badge success">إجباري دائمًا (متعدد الأسطر)</span>')}
       ${mnmRow('Allow Same Movie From Different Members', mnmCheckbox('suggestions.allowDuplicateAcrossMembers', s.allowDuplicateAcrossMembers, 'السماح'))}
@@ -5097,7 +5097,7 @@ function mnmTabSuggestions() {
       ${mnmRow('Suggestion Main Image URL', `<input type="text" id="mnm-sug-image" data-mnm-path="suggestions.imageUrl" data-mnm-type="nullable" value="${mnmEsc(s.imageUrl || '')}" placeholder="https://..."> <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-sug-image')">`)}
       ${mnmRow('Embed Color', `<input type="color" data-mnm-path="suggestions.embedColor" value="${mnmEsc(s.embedColor)}">`)}
     `, 'كل الرسائل والإيموجيات أدناه مرتبطة مباشرة بـ Text Customizer و Emoji Manager.')
-    + mnmForumSectionsPanel()
+    + mnmForumThreadsPanel()
     + mnmPanel('🔘 Suggestion Button & Modal', `
       ${mnmTextRow('movie_night.suggest.button')}
       ${mnmEmojiRow('movie_suggest')}
@@ -5158,46 +5158,42 @@ async function mnmSuggestionAction(id, action) {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-// ===== Forum sections =====
-function mnmForumSectionsPanel() {
+// ===== Forum threads =====
+function mnmForumThreadsPanel() {
   const sections = mnmData.forumSections || [];
   const cats = [...(mnmData.categories || [])].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
   const byCat = new Map(sections.map((s) => [s.category_id, s]));
-  return mnmPanel('🗂️ Forum Sections', `
-    <div class="panel-desc">كل فئة لها منشور دائم داخل الـ Forum، ولوحة التحكم تُعاد دائمًا أسفل القسم بعد كل اقتراح (Sticky في الأسفل).</div>
-    <div class="btn-row"><button class="btn-primary" onclick="mnmSetupForum(this)">🛠️ Create / Refresh Forum Sections</button></div>
-    <table class="table" style="margin-top:10px"><thead><tr><th>الفئة</th><th>Thread</th><th>Panel</th><th>آخر تحديث</th><th></th></tr></thead><tbody>
+  return mnmPanel('🧵 Forum Threads', `
+    <div class="panel-desc">الصق Thread ID لكل فئة في الـ Forum، ثم اضغط زر الإرسال لإرسال صورة القسم (إن وُجدت) ثم لوحة الاقتراحات إلى ذلك الـ Thread.</div>
+    <div class="mnm-thread-list">
       ${cats.map((c) => {
         const sec = byCat.get(c.id);
-        return `<tr>
-          <td>${mnmEsc(mnmEmojiValue(c.emoji_key))} ${mnmEsc(c.name)}</td>
-          <td><code>${sec?.thread_id ? mnmEsc(sec.thread_id) : '—'}</code></td>
-          <td><code>${sec?.panel_message_id ? mnmEsc(sec.panel_message_id) : '—'}</code></td>
-          <td>${sec ? formatDate(sec.updated_at) : '—'}</td>
-          <td>${sec?.thread_id ? `<button class="btn-secondary" onclick="mnmResendPanel(${c.id})">📨 Re-send Panel</button>` : ''}</td>
-        </tr>`;
+        return `<div class="mnm-thread-row">
+          <div class="mnm-thread-name">${mnmEsc(mnmEmojiValue(c.emoji_key))} <strong>${mnmEsc(c.name)}</strong></div>
+          <input type="text" id="mnm-thread-${c.id}" value="${mnmEsc(sec?.thread_id || '')}" placeholder="Thread ID" maxlength="20">
+          <input type="text" id="mnm-banner-${c.id}" data-mnm-banner="${c.id}" value="${mnmEsc(c.banner_url || '')}" placeholder="Image URL (optional)">
+          <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-banner-${c.id}')">
+          <button class="btn-primary" onclick="mnmSendForumPanel(${c.id}, this)">📨 إرسال</button>
+        </div>`;
       }).join('')}
-    </tbody></table>
+    </div>
   `);
 }
 
-async function mnmSetupForum(btn) {
-  if (mnmDirty && !(await confirmModal('تأكيد', 'لديك تغييرات غير محفوظة. احفظها أولًا إن كانت تخص القناة أو النصوص. متابعة؟'))) return;
+async function mnmSendForumPanel(categoryId, btn) {
+  const threadId = ($(`mnm-thread-${categoryId}`)?.value ?? '').trim();
+  const bannerUrl = ($(`mnm-banner-${categoryId}`)?.value ?? '').trim();
+  if (!/^\d{17,20}$/.test(threadId)) { toast('Thread ID غير صالح', 'error'); return; }
   if (btn) btn.disabled = true;
   try {
-    const res = await api('/api/movie-night/forum/setup', { method: 'POST', body: '{}', timeoutMs: 60000 });
-    mnmShowModal('Forum Sections Setup', `<ul class="mnm-test-lines">${(res.lines || []).map((l) => `<li>${mnmEsc(l)}</li>`).join('')}</ul>${res.error ? `<div class="panel-desc" style="color:var(--danger)">${mnmEsc(res.error)}</div>` : ''}`);
-    await pageMovieManager();
+    const res = await api(`/api/movie-night/forum/panel/${categoryId}`, {
+      method: 'POST',
+      body: JSON.stringify({ threadId, bannerUrl: bannerUrl || null }),
+      timeoutMs: 60000,
+    });
+    mnmShowModal('Forum Panel', `<ul class="mnm-test-lines">${(res.lines || []).map((l) => `<li>${mnmEsc(l)}</li>`).join('')}</ul>${res.error ? `<div class="panel-desc" style="color:var(--danger)">${mnmEsc(res.error)}</div>` : ''}`);
   } catch (e) { toast(e.message, 'error'); }
   finally { if (btn && document.contains(btn)) btn.disabled = false; }
-}
-
-async function mnmResendPanel(categoryId) {
-  try {
-    const res = await api(`/api/movie-night/forum/panel/${categoryId}`, { method: 'POST', body: '{}', timeoutMs: 30000 });
-    toast(res.ok ? '✅ تمت إعادة إرسال اللوحة' : (res.error || 'فشل'), res.ok ? 'success' : 'error');
-    await pageMovieManager();
-  } catch (e) { toast(e.message, 'error'); }
 }
 
 // ===== Categories tab =====
@@ -5229,12 +5225,7 @@ function mnmTabCategories() {
       </div>
       <div id="mnm-cat-button-preview" class="mnm-preview-box"></div>
     `, 'الترتيب دوري: Horror → Action → Comedy → Science Fiction → Adventure ثم يعود إلى Horror. الفئة القادمة هي فئة اقتراحات السهرة القادمة.')
-    + mnmPanel('😀 Category Emojis', ['category_horror', 'category_action', 'category_comedy', 'category_scifi', 'category_adventure'].map((k) => mnmEmojiRow(k)).join(''), 'تُدار عبر Emoji Manager نفسه — لا مصدر إيموجي ثانٍ.')
-    + mnmPanel('🖼️ Section Backgrounds', cats.map((c) => `<div class="form-row">
-        <label>${mnmEsc(mnmEmojiValue(c.emoji_key))} ${mnmEsc(c.name)}<br><code class="mnm-key">movie_categories.banner_url</code></label>
-        <input type="text" id="mnm-banner-${c.id}" data-mnm-banner="${c.id}" value="${mnmEsc(c.banner_url || '')}" placeholder="https://...">
-        <input type="file" accept="image/*" onchange="mnmUploadImage(this,'mnm-banner-${c.id}')">
-      </div>`).join(''), '5 خانات (واحدة لكل قسم) تظهر كصورة خلفية في منشور القسم داخل الـ Forum. فارغة افتراضيًا.');
+    + mnmPanel('😀 Category Emojis', ['category_horror', 'category_action', 'category_comedy', 'category_scifi', 'category_adventure'].map((k) => mnmEmojiRow(k)).join(''), 'تُدار عبر Emoji Manager نفسه — لا مصدر إيموجي ثانٍ.');
 }
 
 function mnmMoveCategory(id, dir) {

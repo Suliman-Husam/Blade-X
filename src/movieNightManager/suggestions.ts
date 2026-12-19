@@ -390,116 +390,59 @@ async function refreshForumPanel(client: Client, categoryId: number): Promise<st
   return sent.id;
 }
 
-export interface ForumSetupResult { ok: boolean; error?: string; lines: string[]; sections?: unknown[]; }
+export interface ForumPanelResult { ok: boolean; error?: string; lines: string[]; sections?: unknown[]; }
 
-export async function setupForumSections(client: Client): Promise<ForumSetupResult> {
-  const cfg = getMovieManagerConfig();
-  const channelId = cfg.suggestions.channelId;
-  if (!channelId) return { ok: false, error: getText('movie_night.forum.error_no_channel', {}, '❌ لم تُضبط قناة الاقتراحات (Forum).'), lines: [] };
+/** Sends the section image (if any) and then the suggestion panel into a manually provided thread. */
+export async function sendForumPanel(
+  client: Client,
+  categoryId: number,
+  threadId: string,
+  bannerUrl?: string | null,
+): Promise<ForumPanelResult> {
   const guild = client.guilds.cache.get(config.guildId);
   if (!guild) return { ok: false, error: getText('movie_night.error.no_guild', {}, '❌ السيرفر غير موجود.'), lines: [] };
-  const channel = guild.channels.cache.get(channelId);
-  if (!channel || channel.type !== ChannelType.GuildForum) {
-    return { ok: false, error: getText('movie_night.forum.error_not_forum', {}, '❌ القناة المحددة ليست Forum Channel.'), lines: [] };
+  const rawId = String(threadId ?? '').trim();
+  if (!/^\d{17,20}$/.test(rawId)) {
+    return { ok: false, error: getText('movie_night.forum.error_invalid_thread', {}, '❌ Thread ID غير صالح.'), lines: [] };
   }
-  const forum = channel as ForumChannel;
-  const categories = await getMovieCategories();
+  const channel = await guild.channels.fetch(rawId).catch(() => null);
+  if (!channel || !channel.isThread()) {
+    return { ok: false, error: getText('movie_night.forum.error_thread_missing', {}, '❌ لم يتم العثور على Thread بهذا المعرف.'), lines: [] };
+  }
+  const thread = channel as ThreadChannel;
+  if (thread.archived) await thread.setArchived(false, 'Movie suggestions panel').catch(() => {});
+  if (thread.locked) await thread.setLocked(false, 'Movie suggestions panel').catch(() => {});
+
+  const category = await getMovieCategory(categoryId);
+  const section = await getForumSection(categoryId);
+  await upsertForumSection({
+    categoryId,
+    threadId: thread.id,
+    starterMessageId: section?.starter_message_id ?? null,
+    panelMessageId: section?.panel_message_id ?? null,
+  });
+
   const lines: string[] = [];
-
-  // Ensure one tag per category (best effort: needs Manage Channels).
-  try {
-    const tags = forum.availableTags.map((t) => ({ id: t.id, name: t.name, moderated: t.moderated, emoji: t.emoji ?? undefined }));
-    let changed = false;
-    for (const cat of categories) {
-      const tagName = cat.name.slice(0, 20);
-      if (!tags.some((t) => t.name === tagName)) {
-        tags.push({ name: tagName } as any);
-        changed = true;
+  if (bannerUrl && isValidHttpUrl(bannerUrl)) {
+    const img = await fetchImageBuffer(bannerUrl);
+    try {
+      if (img) {
+        await thread.send({ files: [new AttachmentBuilder(img.buffer, { name: `section-${categoryId}.${img.ext}` })] });
+      } else {
+        await thread.send({ embeds: [new EmbedBuilder().setColor(categoryColor(category)).setImage(bannerUrl)] });
       }
+      lines.push(getText('movie_night.forum.image_sent', {}, '✅ تم إرسال صورة القسم أولًا.'));
+    } catch (e) {
+      console.warn('[Blade X][movie-manager] ⚠️ section image failed:', e);
+      lines.push(getText('movie_night.forum.image_failed', {}, '⚠️ تعذّر إرسال صورة القسم.'));
     }
-    if (changed) {
-      await forum.setAvailableTags(tags as any, 'Blade X movie categories');
-      lines.push(getText('movie_night.forum.tags_updated', {}, '✅ تم تحديث وسوم الـ Forum.'));
-    }
-  } catch (e) {
-    console.warn('[Blade X][movie-manager] ⚠️ could not update forum tags:', e);
-    lines.push(getText('movie_night.forum.tags_failed', {}, '⚠️ تعذّر تحديث الوسوم (صلاحية Manage Channels مطلوبة) — سيتم تجاهلها.'));
   }
 
-  const freshTags = (await guild.channels.fetch(forum.id).catch(() => null) as ForumChannel | null)?.availableTags ?? forum.availableTags;
-
-  for (const category of categories) {
-    const section = await getForumSection(category.id);
-    let thread: ThreadChannel | null = section?.thread_id ? await fetchSectionThread(client, section) : null;
-    if (!thread) {
-      const tag = freshTags.find((t) => t.name === category.name.slice(0, 20));
-      try {
-        const starterPayload = await buildSectionStarterPayload(category);
-        const created = await forum.threads.create({
-          name: getText('movie_night.forum.section_name', { category: category.name }, '{category} Suggestions').slice(0, 100),
-          message: starterPayload as any,
-          appliedTags: tag ? [tag.id] : [],
-          autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
-          reason: 'Blade X movie suggestions section',
-        });
-        thread = created as unknown as ThreadChannel;
-        await upsertForumSection({ categoryId: category.id, threadId: thread.id, starterMessageId: thread.id, panelMessageId: null });
-        lines.push(getText('movie_night.forum.section_created', { category: category.name }, '✅ تم إنشاء قسم: {category}'));
-      } catch (e: any) {
-        console.error('[Blade X][movie-manager] ❌ section create failed:', e);
-        lines.push(getText('movie_night.forum.section_failed', { category: category.name, reason: e?.message ?? 'unknown' }, '❌ فشل إنشاء قسم {category}: {reason}'));
-        continue;
-      }
-    } else {
-      lines.push(getText('movie_night.forum.section_exists', { category: category.name }, 'ℹ️ القسم موجود: {category}'));
-      // Keep the standalone section image in sync with the configured URL.
-      try {
-        const starter = await thread.fetchStarterMessage().catch(() => null);
-        if (starter) {
-          const payload = await buildSectionStarterPayload(category);
-          await starter.edit({
-            content: payload.content ?? null,
-            embeds: payload.embeds ?? [],
-            files: payload.files,
-            attachments: [],
-          } as any);
-        }
-      } catch (e) {
-        console.warn('[Blade X][movie-manager] ⚠️ could not update section starter:', e);
-      }
-    }
-
-    // Section info embed comes after the standalone image and before the panel.
-    if (thread) {
-      try {
-        const freshSection = await getForumSection(category.id);
-        const info = buildSectionInfo(category);
-        const existingInfo = freshSection?.info_message_id
-          ? await thread.messages.fetch(freshSection.info_message_id).catch(() => null)
-          : null;
-        if (existingInfo) {
-          await existingInfo.edit({ embeds: [info] });
-        } else {
-          const sentInfo = await thread.send({ embeds: [info] });
-          await setForumInfoMessage(category.id, sentInfo.id);
-        }
-      } catch (e) {
-        console.warn('[Blade X][movie-manager] ⚠️ could not send section info:', e);
-      }
-    }
-
-    const panelId = await queuePanelRefresh(client, category.id);
-    lines.push(panelId ? getText('movie_night.forum.panel_sent', { category: category.name }, '✅ لوحة التحكم أُرسلت أسفل قسم {category}.') : getText('movie_night.forum.panel_failed', { category: category.name }, '⚠️ تعذّر إرسال لوحة قسم {category}.'));
-  }
-
-  return { ok: true, lines, sections: await getForumSections() };
-}
-
-export async function resendForumPanel(client: Client, categoryId: number): Promise<ForumSetupResult> {
-  const id = await queuePanelRefresh(client, categoryId);
-  return id
-    ? { ok: true, lines: [getText('movie_night.forum.panel_resent', {}, '✅ تمت إعادة إرسال اللوحة في أسفل القسم.')], sections: await getForumSections() }
-    : { ok: false, error: getText('movie_night.forum.panel_failed', { category: '' }, '⚠️ تعذّر إرسال اللوحة.'), lines: [] };
+  const panelId = await queuePanelRefresh(client, categoryId);
+  lines.push(panelId
+    ? getText('movie_night.forum.panel_sent', { category: category?.name ?? '' }, '✅ لوحة التحكم أُرسلت أسفل قسم {category}.')
+    : getText('movie_night.forum.panel_failed', { category: category?.name ?? '' }, '⚠️ تعذّر إرسال لوحة قسم {category}.'));
+  return { ok: !!panelId, lines, sections: await getForumSections() };
 }
 
 // ============================================================
