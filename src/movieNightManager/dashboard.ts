@@ -20,7 +20,7 @@ import {
   listMoviePollDrafts, getMoviePollDraft, saveMoviePollDraft, deleteMoviePollDraft,
   getForumSections,
 } from './database.js';
-import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, emojiBarForPercent, cleanPollLine } from './poll.js';
+import { createMoviePollAndSend, closeMoviePoll, getPollDashboardView, getPollAdminLiveView, emojiBarForPercent, cleanPollLine } from './poll.js';
 import { deleteSuggestionMessage, previewSuggestionEmbed, previewAttendanceNotice, sendTestSuggestion, sendForumPanel } from './suggestions.js';
 import { buildRoulette } from './roulette.js';
 
@@ -388,6 +388,28 @@ export function registerMovieNightManagerRoutes(app: Express, requireAuth: (req:
   // ============================================================
   // Published polls
   // ============================================================
+  // Admin-only live results & voter profiles (Discord poll stays secret while open).
+  app.get('/api/movie-night/polls/live', requireAuth, async (_req, res) => {
+    try {
+      const polls = await getRecentMoviePolls(20);
+      const c = client();
+      const views = await Promise.all(polls.map((p) => getPollAdminLiveView(p, c)));
+      res.json({ ok: true, polls: views, updatedAt: Date.now() });
+    } catch (e: any) {
+      console.error('[Blade X][movie-manager] polls live:', e);
+      jsonErr(res, 500, e?.message ?? 'failed');
+    }
+  });
+
+  app.get('/api/movie-night/poll/:id/live', requireAuth, async (req, res) => {
+    try {
+      const { getMoviePoll } = await import('./database.js');
+      const poll = await getMoviePoll(Number(req.params.id));
+      if (!poll) { jsonErr(res, 404, 'not found'); return; }
+      res.json({ ok: true, poll: await getPollAdminLiveView(poll, client()) });
+    } catch (e: any) { jsonErr(res, 500, e?.message ?? 'failed'); }
+  });
+
   app.get('/api/movie-night/poll/:id', requireAuth, async (req, res) => {
     try {
       const { getMoviePoll } = await import('./database.js');

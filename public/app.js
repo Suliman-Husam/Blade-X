@@ -4969,6 +4969,7 @@ function mnmRender() {
   `;
   mnmAttachListeners();
   mnmInitPollBuilder();
+  mnmStartPollsPolling();
 }
 
 function mnmAttachListeners() {
@@ -5555,31 +5556,357 @@ async function mnmResetBuilder() {
   await pageMovieManager();
 }
 
-function mnmPollResultsPanel() {
-  const polls = mnmData.polls || [];
-  if (polls.length === 0) return mnmPanel('📊 Movie Results', '<div class="empty">لا توجد تصويتات منشورة بعد.</div>');
-  return mnmPanel('📊 Movie Results', polls.map((p) => {
+// ============================================================
+// Movie Results — Live Progress Bars & Voter Lists (Admin-only)
+// ============================================================
+let mnmLivePolls = null;
+let mnmPollTimer = null;
+let mnmPollInFlight = false;
+let mnmLastLiveSync = null;
+const mnmExpandedVoters = new Set();
+
+function mnmStopPollsPolling() {
+  if (mnmPollTimer) {
+    clearInterval(mnmPollTimer);
+    mnmPollTimer = null;
+  }
+}
+
+function mnmStartPollsPolling() {
+  mnmStopPollsPolling();
+  // Fetch immediately so open polls display real-time admin progress bars & voters
+  void mnmRefreshLivePolls();
+  mnmPollTimer = setInterval(() => {
+    if (!document.getElementById('mnm-polls-live-container')) {
+      mnmStopPollsPolling();
+      return;
+    }
+    if (document.hidden) return;
+    void mnmRefreshLivePolls();
+  }, 4000);
+}
+
+async function mnmRefreshLivePolls(manual = false) {
+  if (mnmPollInFlight) return;
+  const container = document.getElementById('mnm-polls-live-container');
+  if (!container) { mnmStopPollsPolling(); return; }
+  mnmPollInFlight = true;
+  const refreshBtn = document.getElementById('mnm-live-refresh-btn');
+  if (manual && refreshBtn) refreshBtn.classList.add('spinning');
+  try {
+    const res = await api('/api/movie-night/polls/live');
+    if (res && res.ok && Array.isArray(res.polls)) {
+      const prevPolls = mnmLivePolls;
+      mnmLivePolls = res.polls;
+      mnmLastLiveSync = res.updatedAt || Date.now();
+      mnmApplyLivePollsUpdate(prevPolls, mnmLivePolls);
+      const syncEl = document.getElementById('mnm-live-sync-time');
+      if (syncEl) syncEl.textContent = new Date(mnmLastLiveSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const livePill = document.getElementById('mnm-live-pill');
+      if (livePill) livePill.classList.remove('offline');
+    }
+  } catch (e) {
+    const livePill = document.getElementById('mnm-live-pill');
+    if (livePill) livePill.classList.add('offline');
+    if (manual) toast(e.message || 'تعذّر تحديث بيانات التصويت', 'error');
+  } finally {
+    mnmPollInFlight = false;
+    if (refreshBtn) refreshBtn.classList.remove('spinning');
+  }
+}
+
+function mnmPollStructureKey(polls) {
+  return (polls || []).map((p) => {
+    const opts = (p.options || []).map((o) => o.id).join(',');
+    return `${p.id}:${p.status}:${p.winner_option_id ?? ''}:${p.tie_event_id ?? ''}:${opts}`;
+  }).join('|');
+}
+
+function mnmApplyLivePollsUpdate(prevPolls, nextPolls) {
+  const container = document.getElementById('mnm-polls-live-container');
+  if (!container) return;
+
+  const currentKey = container.dataset.structKey || '';
+  const nextKey = mnmPollStructureKey(nextPolls);
+
+  // Full render only if polls/options/statuses structurally changed
+  if (!prevPolls || currentKey !== nextKey || !container.querySelector('.mnm-vote-card')) {
+    container.dataset.structKey = nextKey;
+    container.innerHTML = mnmRenderPollsCardsHtml(nextPolls);
+    return;
+  }
+
+  // Smooth in-place DOM patch so progress bar width animations and expanded voter lists stay intact
+  for (const p of nextPolls) {
+    const card = document.querySelector(`.mnm-vote-card[data-poll-id="${p.id}"]`);
+    if (!card || !p.results) continue;
+
+    const totalEl = card.querySelector('[data-poll-total]');
+    if (totalEl) totalEl.textContent = String(p.results.totalVotes ?? 0);
+
+    const maxVotes = Math.max(0, ...(p.results.entries || []).map((e) => e.votes || 0));
     const closed = p.status === 'closed';
-    const title = p.design?.title || `Poll #${p.id}`;
-    const winner = closed && p.results
-      ? p.results.entries.find((e) => e.optionId === p.winner_option_id) ?? p.results.entries.find((e) => e.isWinner)
-      : null;
-    const resultLines = closed && p.results
-      ? p.results.entries.map((e) => `<div class="mnm-result-line ${e.isWinner ? 'winner' : ''}">${mnmEsc(e.movieName)}${e.releaseYear ? ` (${e.releaseYear})` : ''} — <strong>${e.votes}</strong> votes · ${e.percent}% <span class="mnm-bar">${mnmEsc(e.bar)}</span></div>`).join('')
-      : '';
-    return `<div class="mnm-result-card">
-      <div class="mnm-result-head"><strong>${mnmEsc(title)}</strong> <span class="badge ${closed ? 'muted' : 'success'}">${closed ? 'Closed' : 'Voting Open'}</span></div>
-      <div class="mnm-vars">بدأ: ${formatDate(p.created_at)} · ينتهي: ${formatDate(p.closes_at)}${p.closed_at ? ` · أُغلق: ${formatDate(p.closed_at)}` : ''} · خيارات: ${(p.options || []).length}</div>
-      <div style="margin-top:6px">${closed
-        ? (winner ? `🏆 الفائز: <strong>${mnmEsc(winner.movieName)}</strong> · المشاركون: ${p.results?.totalVotes ?? 0}` : (p.results?.noVotes ? 'No Votes Received' : 'تعادل — لم يُحدد فائز بعد'))
-        : '🤫 Voting Open — النتائج مخفية بالكامل حتى الإغلاق'}${p.tie_event_id ? ' · 🎡 حُسم التعادل بعجلة الحظ' : ''}</div>
-      ${resultLines ? `<div class="mnm-result-lines">${resultLines}</div>` : ''}
-      <div class="btn-row" style="margin-top:8px">
-        ${!closed ? `<button class="btn-danger" onclick="mnmClosePoll(${p.id})">🛑 Close Now</button>` : ''}
-        ${closed && !winner && p.results && !p.results.noVotes ? `<button class="btn-primary" onclick="mnmRerunRoulette(${p.id})">🎡 Run Roulette</button>` : ''}
-      </div>
+    const votersByOption = p.votersByOption || {};
+
+    for (const entry of p.results.entries || []) {
+      const optEl = card.querySelector(`.mnm-vote-option[data-option-id="${entry.optionId}"]`);
+      if (!optEl) continue;
+
+      const isWinner = closed && entry.isWinner && (p.winner_option_id == null || entry.optionId === p.winner_option_id);
+      const isLeader = !closed && maxVotes > 0 && entry.votes === maxVotes;
+      optEl.classList.toggle('is-winner', isWinner);
+      optEl.classList.toggle('is-leader', isLeader);
+
+      const pct = Math.max(0, Math.min(100, Number(entry.percent) || 0));
+      const barFill = optEl.querySelector('.mnm-progress-fill');
+      if (barFill) {
+        barFill.style.width = `${pct}%`;
+        barFill.setAttribute('aria-valuenow', String(pct));
+      }
+
+      const votesEl = optEl.querySelector('[data-opt-votes]');
+      if (votesEl) votesEl.textContent = `${entry.votes} ${entry.votes === 1 ? 'صوت' : 'أصوات'}`;
+
+      const pctEl = optEl.querySelector('[data-opt-percent]');
+      if (pctEl) pctEl.textContent = `${pct}%`;
+
+      const statusBadgeWrap = optEl.querySelector('[data-opt-badge]');
+      if (statusBadgeWrap) {
+        statusBadgeWrap.innerHTML = isWinner
+          ? '<span class="mnm-opt-tag winner">🏆 الفائز</span>'
+          : isLeader
+            ? '<span class="mnm-opt-tag leader">▲ المتصدر</span>'
+            : '';
+      }
+
+      const voters = Array.isArray(votersByOption[entry.optionId]) ? votersByOption[entry.optionId] : [];
+      const countEl = optEl.querySelector('[data-voters-count]');
+      if (countEl) countEl.textContent = String(voters.length);
+
+      const stackEl = optEl.querySelector('[data-voters-stack]');
+      if (stackEl) stackEl.innerHTML = mnmRenderAvatarStackHtml(voters);
+
+      const listEl = optEl.querySelector('[data-voters-list]');
+      if (listEl) {
+        const prevIds = listEl.dataset.voterIds || '';
+        const nextIds = voters.map((v) => v.id).join(',');
+        if (prevIds !== nextIds) {
+          listEl.dataset.voterIds = nextIds;
+          const prevSet = new Set(prevIds ? prevIds.split(',') : []);
+          listEl.innerHTML = mnmRenderVoterChipsHtml(voters, prevSet);
+        }
+      }
+    }
+  }
+}
+
+function mnmToggleVoters(pollId, optionId) {
+  const key = `${pollId}:${optionId}`;
+  const isOpen = mnmExpandedVoters.has(key);
+  if (isOpen) mnmExpandedVoters.delete(key);
+  else mnmExpandedVoters.add(key);
+
+  const optEl = document.querySelector(`.mnm-vote-card[data-poll-id="${pollId}"] .mnm-vote-option[data-option-id="${optionId}"]`);
+  if (!optEl) return;
+  const collapse = optEl.querySelector('.mnm-voters-collapse');
+  const toggleBtn = optEl.querySelector('.mnm-voters-toggle');
+  const label = optEl.querySelector('[data-toggle-label]');
+  const nowOpen = !isOpen;
+  if (collapse) collapse.classList.toggle('open', nowOpen);
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
+  if (label) label.textContent = nowOpen ? 'إخفاء المصوتين' : 'عرض المصوتين';
+}
+
+function mnmVoterInitial(name) {
+  const s = String(name || '?').trim();
+  return s ? s.charAt(0).toUpperCase() : '?';
+}
+
+function mnmRenderAvatarStackHtml(voters) {
+  if (!voters || voters.length === 0) return '';
+  const shown = voters.slice(0, 4);
+  const extra = voters.length - shown.length;
+  return shown.map((v) => {
+    const label = mnmEsc(v.displayName || v.id);
+    if (v.avatar) {
+      return `<img class="mnm-stack-avatar" src="${mnmEsc(v.avatar)}" alt="${label}" title="${label}" loading="lazy" onerror="this.style.display='none'">`;
+    }
+    return `<span class="mnm-stack-avatar mnm-avatar-initial" title="${label}">${mnmEsc(mnmVoterInitial(v.displayName))}</span>`;
+  }).join('') + (extra > 0 ? `<span class="mnm-stack-more">+${extra}</span>` : '');
+}
+
+function mnmRenderVoterChipsHtml(voters, prevSet = null) {
+  if (!voters || voters.length === 0) {
+    return '<div class="mnm-voters-empty">لا يوجد مصوتون لهذا الفيلم حتى الآن.</div>';
+  }
+  return voters.map((v) => {
+    const name = v.displayName || v.id;
+    const isNew = prevSet && !prevSet.has(v.id);
+    const initial = mnmEsc(mnmVoterInitial(name));
+    const avatarHtml = v.avatar
+      ? `<img class="mnm-voter-avatar" src="${mnmEsc(v.avatar)}" alt="${mnmEsc(name)}" loading="lazy" onerror="this.outerHTML='<span class=\\'mnm-voter-avatar mnm-avatar-initial\\'>${initial}</span>'">`
+      : `<span class="mnm-voter-avatar mnm-avatar-initial">${initial}</span>`;
+    return `<div class="mnm-voter-chip${isNew ? ' is-new' : ''}" data-voter-id="${mnmEsc(v.id)}" title="${mnmEsc(name)}">
+      ${avatarHtml}
+      <span class="mnm-voter-name">${mnmEsc(name)}</span>
     </div>`;
-  }).join(''));
+  }).join('');
+}
+
+function mnmRenderOptionEmoji(emoji) {
+  if (!emoji) return '';
+  const m = /^<(a?):(\w+):(\d{17,20})>$/.exec(String(emoji).trim());
+  if (m) {
+    return `<img class="mnm-inline-emoji" src="https://cdn.discordapp.com/emojis/${m[3]}.${m[1] ? 'gif' : 'png'}" alt="${mnmEsc(m[2])}">`;
+  }
+  return `<span class="mnm-opt-emoji-char">${mnmEsc(emoji)}</span>`;
+}
+
+function mnmRenderPollsCardsHtml(polls) {
+  if (!polls || polls.length === 0) {
+    return '<div class="empty">لا توجد تصويتات منشورة بعد.</div>';
+  }
+  return polls.map((p) => {
+    const closed = p.status === 'closed';
+    const title = (p.design?.title || `Poll #${p.id}`).replace(/^#+\s*/, '');
+    const options = p.options || [];
+    const optById = new Map(options.map((o) => [o.id, o]));
+    const results = p.results || null;
+    const entries = results?.entries || options.map((o) => ({
+      optionId: o.id,
+      position: o.position,
+      movieName: o.movie_name,
+      releaseYear: o.release_year,
+      votes: 0,
+      percent: 0,
+      isWinner: false,
+    }));
+    const maxVotes = Math.max(0, ...entries.map((e) => e.votes || 0));
+    const totalVotes = results?.totalVotes ?? 0;
+    const winner = closed && results
+      ? results.entries.find((e) => e.optionId === p.winner_option_id) ?? results.entries.find((e) => e.isWinner)
+      : null;
+    const votersByOption = p.votersByOption || {};
+    const accentColor = (p.design?.color && /^#[0-9a-fA-F]{6}$/.test(p.design.color)) ? p.design.color : '#8e8e8e';
+
+    const optionsHtml = entries.map((entry) => {
+      const opt = optById.get(entry.optionId) || {};
+      const pct = Math.max(0, Math.min(100, Number(entry.percent) || 0));
+      const isWinner = closed && entry.isWinner && (p.winner_option_id == null || entry.optionId === p.winner_option_id);
+      const isLeader = !closed && maxVotes > 0 && entry.votes === maxVotes;
+      const voters = Array.isArray(votersByOption[entry.optionId]) ? votersByOption[entry.optionId] : null;
+      const voterCount = voters ? voters.length : 0;
+      const key = `${p.id}:${entry.optionId}`;
+      const isExpanded = mnmExpandedVoters.has(key);
+      const posterHtml = opt.poster_url
+        ? `<img class="mnm-opt-poster-thumb" src="${mnmEsc(opt.poster_url)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+        : '';
+      const emojiHtml = opt.emoji ? mnmRenderOptionEmoji(opt.emoji) : `<span class="mnm-opt-rank">${(entry.position ?? 0) + 1}</span>`;
+      const showLiveControls = voters !== null;
+
+      return `<div class="mnm-vote-option${isWinner ? ' is-winner' : ''}${isLeader ? ' is-leader' : ''}" data-option-id="${entry.optionId}">
+        <div class="mnm-vote-option-top">
+          <div class="mnm-vote-movie">
+            ${posterHtml}
+            ${emojiHtml}
+            <div class="mnm-vote-movie-text">
+              <span class="mnm-vote-movie-title">${mnmEsc(entry.movieName)}</span>
+              ${entry.releaseYear ? `<span class="mnm-vote-movie-year">${mnmEsc(String(entry.releaseYear))}</span>` : ''}
+            </div>
+            <span data-opt-badge>${isWinner ? '<span class="mnm-opt-tag winner">🏆 الفائز</span>' : isLeader ? '<span class="mnm-opt-tag leader">▲ المتصدر</span>' : ''}</span>
+          </div>
+          <div class="mnm-vote-stats">
+            <span class="mnm-vote-count" data-opt-votes>${entry.votes} ${entry.votes === 1 ? 'صوت' : 'أصوات'}</span>
+            <span class="mnm-vote-percent" data-opt-percent>${pct}%</span>
+          </div>
+        </div>
+        <div class="mnm-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+          <div class="mnm-progress-fill" style="width:${pct}%"></div>
+        </div>
+        ${showLiveControls ? `
+        <div class="mnm-voters-bar">
+          <button type="button" class="mnm-voters-toggle" aria-expanded="${isExpanded ? 'true' : 'false'}" onclick="mnmToggleVoters(${p.id}, ${entry.optionId})">
+            <span class="mnm-voters-stack" data-voters-stack>${mnmRenderAvatarStackHtml(voters)}</span>
+            <span data-toggle-label>${isExpanded ? 'إخفاء المصوتين' : 'عرض المصوتين'}</span>
+            <span class="mnm-voters-count-pill" data-voters-count>${voterCount}</span>
+            <svg class="mnm-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+        </div>
+        <div class="mnm-voters-collapse${isExpanded ? ' open' : ''}">
+          <div class="mnm-voters-collapse-inner">
+            <div class="mnm-voters-grid" data-voters-list data-voter-ids="${mnmEsc(voters.map((v) => v.id).join(','))}">
+              ${mnmRenderVoterChipsHtml(voters)}
+            </div>
+          </div>
+        </div>` : ''}
+      </div>`;
+    }).join('');
+
+    const summaryHtml = closed
+      ? (winner
+        ? `<div class="mnm-poll-summary winner">🏆 الفائز: <strong>${mnmEsc(winner.movieName)}</strong>${p.tie_event_id ? ' · 🎡 حُسم التعادل بعجلة الحظ' : ''}</div>`
+        : (results?.noVotes
+          ? '<div class="mnm-poll-summary muted">لم يتم تسجيل أي أصوات في هذا التصويت.</div>'
+          : '<div class="mnm-poll-summary warn">🤝 تعادل — لم يُحدد فائز بعد</div>'))
+      : '<div class="mnm-poll-summary secret">🔒 النتائج والمصوتون ظاهرون هنا للإدارة فقط — التصويت سري تمامًا للأعضاء في Discord حتى الإغلاق.</div>';
+
+    return `<div class="mnm-vote-card${closed ? ' is-closed' : ' is-open'}" data-poll-id="${p.id}" style="--mnm-poll-accent:${accentColor}">
+      <div class="mnm-vote-card-head">
+        <div class="mnm-vote-card-title-wrap">
+          <h4 class="mnm-vote-card-title">${mnmEsc(title)}</h4>
+          <span class="mnm-poll-id">#${p.id}</span>
+        </div>
+        <div class="mnm-vote-card-badges">
+          ${!closed ? '<span class="mnm-status-badge secret">🔒 سري للأعضاء</span>' : ''}
+          <span class="mnm-status-badge ${closed ? 'closed' : 'open'}">${closed ? 'مغلق' : 'التصويت مفتوح'}</span>
+        </div>
+      </div>
+
+      <div class="mnm-vote-meta">
+        <span class="mnm-meta-chip">📅 بدأ: <strong>${formatDate(p.created_at)}</strong></span>
+        <span class="mnm-meta-chip">⏳ ${closed ? 'أُغلق' : 'ينتهي'}: <strong>${formatDate(p.closed_at || p.closes_at)}</strong></span>
+        <span class="mnm-meta-chip">🎬 الأفلام: <strong>${options.length}</strong></span>
+        <span class="mnm-meta-chip">👥 إجمالي الأصوات: <strong data-poll-total>${results ? totalVotes : '—'}</strong></span>
+      </div>
+
+      ${summaryHtml}
+
+      <div class="mnm-vote-options-list">${optionsHtml}</div>
+
+      ${(!closed || (closed && !winner && results && !results.noVotes)) ? `
+      <div class="mnm-vote-card-actions">
+        ${!closed ? `<button class="btn-danger" onclick="mnmClosePoll(${p.id})">🛑 Close Now</button>` : ''}
+        ${closed && !winner && results && !results.noVotes ? `<button class="btn-primary" onclick="mnmRerunRoulette(${p.id})">🎡 Run Roulette</button>` : ''}
+      </div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function mnmPollResultsPanel() {
+  const initialPolls = mnmLivePolls || mnmData.polls || [];
+  const structKey = mnmPollStructureKey(initialPolls);
+  const syncLabel = mnmLastLiveSync
+    ? new Date(mnmLastLiveSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : 'جارٍ المزامنة...';
+  return `<div class="panel mnm-results-panel">
+    <div class="panel-header mnm-results-header">
+      <div class="panel-title">📊 Movie Results</div>
+      <div class="mnm-live-controls">
+        <span id="mnm-live-pill" class="mnm-live-pill">
+          <span class="mnm-live-dot"></span>
+          <span>مباشر</span>
+          <span class="mnm-live-sep">·</span>
+          <span id="mnm-live-sync-time">${mnmEsc(syncLabel)}</span>
+        </span>
+        <button type="button" id="mnm-live-refresh-btn" class="mnm-icon-btn" title="تحديث الآن" onclick="mnmRefreshLivePolls(true)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="mnm-polls-live-container" data-struct-key="${mnmEsc(structKey)}">
+      ${mnmRenderPollsCardsHtml(initialPolls)}
+    </div>
+  </div>`;
 }
 
 async function mnmUploadImage(fileInput, targetId) {

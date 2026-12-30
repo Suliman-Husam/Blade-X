@@ -704,3 +704,144 @@ export async function getPollDashboardView(poll: MoviePoll): Promise<Record<stri
     results,
   };
 }
+
+// ============================================================
+// Admin-only live view (real-time bars + voter profiles)
+// Note: Discord messages & getPollDashboardView remain secret
+// for members while a poll is open.
+// ============================================================
+export interface VoterProfile {
+  id: string;
+  displayName: string;
+  avatar: string | null;
+}
+
+const voterProfileCache = new Map<string, { profile: VoterProfile; expiresAt: number }>();
+const VOTER_CACHE_TTL_MS = 5 * 60_000;
+const VOTER_MISS_TTL_MS = 30_000;
+
+async function resolveVoterProfiles(client: Client | null, userIds: string[]): Promise<Map<string, VoterProfile>> {
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  const out = new Map<string, VoterProfile>();
+  if (uniqueIds.length === 0) return out;
+
+  const now = Date.now();
+  const missing: string[] = [];
+  for (const id of uniqueIds) {
+    const cached = voterProfileCache.get(id);
+    if (cached && cached.expiresAt > now) {
+      out.set(id, cached.profile);
+    } else {
+      missing.push(id);
+    }
+  }
+
+  if (missing.length === 0) return out;
+
+  const readyClient = client && client.isReady() ? client : null;
+  const guild = readyClient?.guilds.cache.get(config.guildId) ?? null;
+
+  await Promise.all(missing.map(async (id) => {
+    let profile: VoterProfile = { id, displayName: id, avatar: null };
+    let hit = false;
+
+    if (guild) {
+      let member = guild.members.cache.get(id) ?? null;
+      if (!member) {
+        try {
+          member = await guild.members.fetch({ user: id, force: false });
+        } catch {
+          member = null;
+        }
+      }
+      if (member) {
+        profile = {
+          id,
+          displayName: member.displayName || member.user.globalName || member.user.username || id,
+          avatar: member.displayAvatarURL({ size: 64, extension: 'png' }) || null,
+        };
+        hit = true;
+      }
+    }
+
+    if (!hit && readyClient) {
+      let user = readyClient.users.cache.get(id) ?? null;
+      if (!user) {
+        try {
+          user = await readyClient.users.fetch(id, { force: false });
+        } catch {
+          user = null;
+        }
+      }
+      if (user) {
+        profile = {
+          id,
+          displayName: user.globalName || user.username || id,
+          avatar: user.displayAvatarURL({ size: 64, extension: 'png' }) || null,
+        };
+        hit = true;
+      }
+    }
+
+    voterProfileCache.set(id, {
+      profile,
+      expiresAt: Date.now() + (hit ? VOTER_CACHE_TTL_MS : VOTER_MISS_TTL_MS),
+    });
+    out.set(id, profile);
+  }));
+
+  return out;
+}
+
+export async function getPollAdminLiveView(poll: MoviePoll, client: Client | null): Promise<Record<string, unknown>> {
+  const [options, votes] = await Promise.all([
+    getMoviePollOptions(poll.id),
+    getMoviePollVotes(poll.id),
+  ]);
+  const results = computePollResults(
+    options.map((o) => ({ id: o.id, movie_name: o.movie_name, release_year: o.release_year, position: o.position })),
+    votes.map((v) => ({ user_id: v.user_id, option_id: v.option_id })),
+  );
+  const profiles = await resolveVoterProfiles(client, votes.map((v) => v.user_id));
+
+  const votersByOption: Record<number, Array<{ id: string; displayName: string; avatar: string | null; votedAt: number }>> = {};
+  for (const o of options) votersByOption[o.id] = [];
+
+  const sortedVotes = [...votes].sort((a, b) => (b.updated_at || b.created_at) - (a.updated_at || a.created_at));
+  for (const v of sortedVotes) {
+    if (!votersByOption[v.option_id]) votersByOption[v.option_id] = [];
+    const profile = profiles.get(v.user_id) ?? { id: v.user_id, displayName: v.user_id, avatar: null };
+    votersByOption[v.option_id].push({
+      id: profile.id,
+      displayName: profile.displayName,
+      avatar: profile.avatar,
+      votedAt: v.updated_at || v.created_at,
+    });
+  }
+
+  return {
+    id: poll.id,
+    status: poll.status,
+    created_at: poll.created_at,
+    closes_at: poll.closes_at,
+    closed_at: poll.closed_at,
+    channel_id: poll.channel_id,
+    message_id: poll.message_id,
+    winner_option_id: poll.winner_option_id,
+    tie_event_id: poll.tie_event_id,
+    design: poll.design,
+    options: options.map((o) => ({
+      id: o.id,
+      position: o.position,
+      movie_name: o.movie_name,
+      release_year: o.release_year,
+      emoji: o.emoji ?? null,
+      poster_url: o.poster_url ?? null,
+    })),
+    resultsHidden: false,
+    membersHiddenInDiscord: poll.status !== 'closed',
+    results,
+    votersByOption,
+    updatedAt: Date.now(),
+  };
+}
