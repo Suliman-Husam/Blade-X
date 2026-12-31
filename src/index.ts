@@ -3,7 +3,11 @@ import {
   MessageFlags,
 } from 'discord.js';
 import { config } from './config.js';
-import { closeDatabase, initDatabase } from './database.js';
+import {
+  closeDatabase, initDatabase, logActivity, logMemberHistory,
+  incrementHourlyActivity, upsertDailyMemberSnapshot,
+  upsertRoleUsageSnapshot, dbClient,
+} from './database.js';
 import { setupCommand, handleSetup, registerSetupHandlers } from './setup.js';
 import { registerLogEvents } from './logs.js';
 import { registerModerationLogs } from './moderationLogs.js';
@@ -189,6 +193,95 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 client.on(Events.GuildMemberAdd, async (m) => { await handleMemberJoin(m); });
+
+client.on(Events.GuildMemberAdd, async (m) => {
+  try {
+    if (m.user.bot) return;
+    await logMemberHistory(m.id, 'join', m.user.createdTimestamp, m.joinedTimestamp ?? null);
+  } catch (e) {
+    console.error('[Blade X] ❌ Failed to log member join:', e);
+  }
+});
+
+client.on(Events.GuildMemberRemove, async (m) => {
+  try {
+    if (m.user.bot) return;
+    await logMemberHistory(m.id, 'leave', m.user.createdTimestamp, null);
+  } catch (e) {
+    console.error('[Blade X] ❌ Failed to log member leave:', e);
+  }
+});
+
+client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+  try {
+    if (newMember.user.bot) return;
+    const oldRoles = new Set(oldMember.roles.cache.keys());
+    const newRoles = new Set(newMember.roles.cache.keys());
+    const added = [...newRoles].filter(r => !oldRoles.has(r));
+    const removed = [...oldRoles].filter(r => !newRoles.has(r));
+    if (added.length > 0 || removed.length > 0) {
+      await logMemberHistory(newMember.id, 'role_update', newMember.user.createdTimestamp, null);
+    }
+  } catch (e) {
+    console.error('[Blade X] ❌ Failed to log member update:', e);
+  }
+});
+
+client.on(Events.MessageCreate, async (message) => {
+  try {
+    if (message.author.bot) return;
+    if (!message.guild || message.guild.id !== config.guildId) return;
+    if (message.channel.isThread?.() || message.channel.isDMBased?.()) return;
+    await incrementHourlyActivity(message.channel.id);
+  } catch (e) {
+    console.error('[Blade X] ❌ Failed to track message activity:', e);
+  }
+});
+
+// ============================================================
+// Periodic snapshots for intelligence data
+// ============================================================
+setInterval(async () => {
+  try {
+    const client = (globalThis as any).__bladeClient;
+    if (!client || !client.isReady?.()) return;
+    const guild = client.guilds.cache.get(config.guildId);
+    if (!guild) return;
+
+    const now = Date.now();
+    const date = new Date(now).toISOString().slice(0, 10);
+
+    const members = guild.members.cache;
+    const humans = members.filter((m: any) => !m.user.bot).size;
+    const bots = members.filter((m: any) => m.user.bot).size;
+
+    // Count joins/leaves today from member_history
+    const todayStart = new Date(now);
+    todayStart.setUTCHours(0, 0, 0, 0);
+    const todayEnd = new Date(todayStart);
+    todayEnd.setUTCDate(todayEnd.getUTCDate() + 1);
+
+    const joinedRes = await dbClient.execute({
+      sql: 'SELECT COUNT(*) as c FROM member_history WHERE event_type = ? AND created_at >= ? AND created_at < ?',
+      args: ['join', todayStart.getTime(), todayEnd.getTime()],
+    });
+    const leftRes = await dbClient.execute({
+      sql: 'SELECT COUNT(*) as c FROM member_history WHERE event_type = ? AND created_at >= ? AND created_at < ?',
+      args: ['leave', todayStart.getTime(), todayEnd.getTime()],
+    });
+
+    await upsertDailyMemberSnapshot(date, members.size, humans, bots, Number(joinedRes.rows[0]?.c ?? 0), Number(leftRes.rows[0]?.c ?? 0));
+
+    // Role snapshots (exclude @everyone and managed bot roles)
+    for (const [roleId, role] of guild.roles.cache) {
+      if (roleId === guild.id || role.managed) continue;
+      const memberCount = members.filter((m: any) => m.roles.cache.has(roleId)).size;
+      await upsertRoleUsageSnapshot(date, roleId, role.name, role.color.value, memberCount);
+    }
+  } catch (e) {
+    console.error('[Blade X] ❌ Failed to take intelligence snapshot:', e);
+  }
+}, 60 * 60 * 1000);
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`[Blade X] ✅ Ready as ${c.user.tag}`);

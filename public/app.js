@@ -4465,6 +4465,546 @@ async function robrunRunWipe(btn) {
 }
 
 // ============================================================
+// Server Intelligence — Chart Helpers (Canvas)
+// ============================================================
+
+function $canvas(id) { return document.getElementById(id); }
+
+function drawLineChart(canvasId, labels, series, options = {}) {
+  const canvas = $canvas(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const padding = { top: 20, right: 10, bottom: 30, left: 40 };
+  const chartW = w - padding.left - padding.right;
+  const chartH = h - padding.top - padding.bottom;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const allValues = series.flatMap(s => s.values);
+  const maxVal = Math.max(...allValues, 1);
+  const minVal = Math.min(...allValues, 0);
+
+  const gridColor = 'rgba(195, 195, 195, 0.15)';
+  const textColor = 'rgba(195, 195, 195, 0.6)';
+
+  // Grid lines
+  ctx.strokeStyle = gridColor;
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 5; i++) {
+    const y = padding.top + (chartH / 5) * i;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(w - padding.right, y);
+    ctx.stroke();
+  }
+
+  // Draw lines
+  const colors = ['#c3c3c3', '#8e8e8e', '#22c55e', '#ef4444', '#f59e0b'];
+  series.forEach((s, si) => {
+    const color = colors[si % colors.length] || '#c3c3c3';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    s.values.forEach((v, i) => {
+      const x = padding.left + (chartW / (labels.length - 1)) * i;
+      const y = padding.top + chartH - ((v - minVal) / (maxVal - minVal || 1)) * chartH;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Points
+    ctx.fillStyle = color;
+    s.values.forEach((v, i) => {
+      const x = padding.left + (chartW / (labels.length - 1)) * i;
+      const y = padding.top + chartH - ((v - minVal) / (maxVal - minVal || 1)) * chartH;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  });
+
+  // Labels
+  ctx.fillStyle = textColor;
+  ctx.font = '11px Tajawal, Inter, sans-serif';
+  ctx.textAlign = 'center';
+  labels.forEach((label, i) => {
+    const x = padding.left + (chartW / (labels.length - 1)) * i;
+    ctx.fillText(label, x, h - 8);
+  });
+
+  // Legend
+  ctx.textAlign = 'right';
+  series.forEach((s, si) => {
+    const color = colors[si % colors.length] || '#c3c3c3';
+    ctx.fillStyle = color;
+    ctx.fillText(s.label, w - padding.right - 10, padding.top + si * 16 + 14);
+  });
+}
+
+function drawBarChart(canvasId, items, options = {}) {
+  const canvas = $canvas(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const padding = { top: 10, right: 10, bottom: 30, left: 50 };
+  const chartW = w - padding.left - padding.right;
+  const chartH = h - padding.top - padding.bottom;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const maxVal = Math.max(...items.map(i => i.value), 1);
+  const barW = chartW / items.length * 0.6;
+  const gap = chartW / items.length * 0.4;
+
+  // Grid
+  ctx.strokeStyle = 'rgba(195, 195, 195, 0.15)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = padding.top + (chartH / 4) * i;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(w - padding.right, y);
+    ctx.stroke();
+  }
+
+  // Bars
+  items.forEach((item, i) => {
+    const x = padding.left + gap / 2 + (chartW / items.length) * i;
+    const barH = (item.value / maxVal) * chartH;
+    const y = padding.top + chartH - barH;
+
+    ctx.fillStyle = i === 0 ? '#c3c3c3' : 'rgba(195, 195, 195, 0.6)';
+    ctx.fillRect(x, y, barW, barH);
+
+    // Value label
+    ctx.fillStyle = '#c3c3c3';
+    ctx.font = '11px Tajawal, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(item.value, x + barW / 2, y - 6);
+  });
+
+  // X labels
+  ctx.fillStyle = 'rgba(195, 195, 195, 0.6)';
+  ctx.font = '11px Tajawal, Inter, sans-serif';
+  ctx.textAlign = 'center';
+  items.forEach((item, i) => {
+    const x = padding.left + gap / 2 + barW / 2 + (chartW / items.length) * i;
+    const label = item.label.length > 15 ? item.label.slice(0, 15) + '…' : item.label;
+    ctx.fillText(label, x, h - 8);
+  });
+}
+
+function drawHeatmap(canvasId, days, maxCount, options = {}) {
+  const canvas = $canvas(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const padding = { top: 10, right: 10, bottom: 40, left: 60 };
+  const cellW = (w - padding.left - padding.right) / 24;
+  const cellH = (h - padding.top - padding.bottom) / days.length;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Day labels
+  ctx.fillStyle = 'rgba(195, 195, 195, 0.6)';
+  ctx.font = '12px Tajawal, Inter, sans-serif';
+  ctx.textAlign = 'right';
+  days.forEach((day, di) => {
+    ctx.fillText(day.day, padding.left - 8, padding.top + di * cellH + cellH / 2 + 4);
+  });
+
+  // Hour labels (bottom)
+  ctx.textAlign = 'center';
+  [0, 6, 12, 18, 23].forEach(hour => {
+    const x = padding.left + hour * cellW + cellW / 2;
+    ctx.fillText(String(hour), x, h - 8);
+  });
+
+  // Heat cells
+  days.forEach((day, di) => {
+    day.hours.forEach(hour => {
+      const x = padding.left + hour.hour * cellW;
+      const y = padding.top + di * cellH;
+      const intensity = maxCount > 0 ? hour.count / maxCount : 0;
+      const alpha = 0.08 + intensity * 0.85;
+      ctx.fillStyle = `rgba(195, 195, 195, ${alpha})`;
+      ctx.fillRect(x, y, cellW - 1, cellH - 1);
+    });
+  });
+}
+
+// ============================================================
+// Server Intelligence — Page Renderer
+// ============================================================
+
+async function pageIntelligence() {
+  const period = localStorage.getItem('intelligence_period') || '7d';
+  const now = new Date();
+  let from, to;
+  if (period === '24h') { from = new Date(now - 86400000).toISOString().slice(0, 10); to = now.toISOString().slice(0, 10); }
+  else if (period === '7d') { from = new Date(now - 7 * 86400000).toISOString().slice(0, 10); to = now.toISOString().slice(0, 10); }
+  else if (period === '30d') { from = new Date(now - 30 * 86400000).toISOString().slice(0, 10); to = now.toISOString().slice(0, 10); }
+  else if (period === '90d') { from = new Date(now - 90 * 86400000).toISOString().slice(0, 10); to = now.toISOString().slice(0, 10); }
+  else { from = new Date(now - 7 * 86400000).toISOString().slice(0, 10); to = now.toISOString().slice(0, 10); }
+
+  contentArea.innerHTML = `
+    <div class="intel-header">
+      <div class="intel-server-info">
+        <div class="intel-server-avatar" id="intel-server-avatar">🏠</div>
+        <div class="intel-server-text">
+          <div class="intel-server-name" id="intel-server-name">جاري التحميل...</div>
+          <div class="intel-server-id" id="intel-server-id">—</div>
+        </div>
+        <div class="intel-status" id="intel-status">
+          <div class="intel-dot"></div>
+          <div class="intel-status-text">جارٍ جمع البيانات...</div>
+        </div>
+      </div>
+      <div class="intel-period-selector">
+        <button class="period-btn ${period === '24h' ? 'active' : ''}" data-period="24h">آخر 24 ساعة</button>
+        <button class="period-btn ${period === '7d' ? 'active' : ''}" data-period="7d">آخر 7 أيام</button>
+        <button class="period-btn ${period === '30d' ? 'active' : ''}" data-period="30d">آخر 30 يوماً</button>
+        <button class="period-btn ${period === '90d' ? 'active' : ''}" data-period="90d">آخر 90 يوماً</button>
+      </div>
+    </div>
+
+    <div class="intel-overview-cards">
+      <div class="intel-card">
+        <div class="intel-card-label">إجمالي الأعضاء</div>
+        <div class="intel-card-value" id="intel-total-members">—</div>
+        <div class="intel-card-sub" id="intel-total-members-sub">—</div>
+      </div>
+      <div class="intel-card">
+        <div class="intel-card-label">انضم اليوم</div>
+        <div class="intel-card-value" id="intel-today-joined">—</div>
+        <div class="intel-card-sub" id="intel-today-joined-sub">—</div>
+      </div>
+      <div class="intel-card">
+        <div class="intel-card-label">غادر اليوم</div>
+        <div class="intel-card-value" id="intel-today-left">—</div>
+        <div class="intel-card-sub" id="intel-today-left-sub">—</div>
+      </div>
+      <div class="intel-card">
+        <div class="intel-card-label">صافي النمو</div>
+        <div class="intel-card-value" id="intel-net-growth">—</div>
+        <div class="intel-card-sub" id="intel-net-growth-sub">—</div>
+      </div>
+      <div class="intel-card">
+        <div class="intel-card-label">إجمالي الرسائل</div>
+        <div class="intel-card-value" id="intel-total-messages">—</div>
+        <div class="intel-card-sub" id="intel-total-messages-sub">—</div>
+      </div>
+    </div>
+
+    <div class="intel-grid">
+      <div class="intel-panel intel-panel-wide">
+        <div class="intel-panel-header">
+          <div class="intel-panel-title">📈 نمو الأعضاء</div>
+          <div class="intel-period-comparison">
+            <span class="comp-badge" id="intel-growth-comparison">—</span>
+          </div>
+        </div>
+        <div class="intel-chart-container">
+          <canvas id="intel-member-growth-chart" width="700" height="240"></canvas>
+        </div>
+        <div class="intel-chart-legend" id="intel-member-growth-legend"></div>
+      </div>
+
+      <div class="intel-panel">
+        <div class="intel-panel-header">
+          <div class="intel-panel-title">💬 أكثر القنوات نشاطاً</div>
+        </div>
+        <div class="intel-chart-container">
+          <canvas id="intel-channel-activity-chart" width="400" height="300"></canvas>
+        </div>
+        <div class="intel-channel-list" id="intel-channel-list"></div>
+      </div>
+
+      <div class="intel-panel intel-panel-wide">
+        <div class="intel-panel-header"><div class="intel-panel-title">🔥 خريطة نشاط المجتمع</div></div>
+        <div class="intel-chart-container intel-heatmap-container">
+          <canvas id="intel-activity-heatmap" width="700" height="200"></canvas>
+        </div>
+        <div class="intel-heatmap-summary">
+          <div class="intel-h-summary-item">
+            <div class="intel-h-label">أكثر يوم نشاطاً</div>
+            <div class="intel-h-value" id="intel-h-most-day">—</div>
+          </div>
+          <div class="intel-h-summary-item">
+            <div class="intel-h-label">أكثر ساعة نشاطاً</div>
+            <div class="intel-h-value" id="intel-h-most-hour">—</div>
+          </div>
+          <div class="intel-h-summary-item">
+            <div class="intel-h-label">أQuietest Period</div>
+            <div class="intel-h-value" id="intel-h-quietest">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="intel-panel">
+        <div class="intel-panel-header"><div class="intel-panel-title">🎭 تحليل الرولات</div></div>
+        <div class="intel-role-list" id="intel-role-list"></div>
+      </div>
+
+      <div class="intel-panel intel-panel-wide">
+        <div class="intel-panel-header">
+          <div class="intel-panel-title">📊 مقارنة الأداء الأسبوعي</div>
+        </div>
+        <div class="intel-comparison-table" id="intel-comparison-table"></div>
+      </div>
+
+      <div class="intel-panel intel-panel-wide">
+        <div class="intel-panel-header">
+          <div class="intel-panel-title">📋 التقارير الأسبوعية</div>
+          <div class="intel-reports-actions">
+            <button class="btn-secondary" id="intel-generate-report">إنشاء تقرير الآن</button>
+            <button class="btn-secondary" id="intel-report-settings">إعدادات الجدولة</button>
+          </div>
+        </div>
+        <div class="intel-reports-list" id="intel-reports-list"></div>
+      </div>
+    </div>
+  `;
+
+  // Period selector handlers
+  document.querySelectorAll('.period-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localStorage.setItem('intelligence_period', btn.dataset.period);
+      pageIntelligence();
+    });
+  });
+
+  try {
+    const [overview, growth, channels, heatmap, roles, comparison, reports, settings] = await Promise.all([
+      api(`/api/intelligence/overview`),
+      api(`/api/intelligence/member-growth?from=${from}&to=${to}`),
+      api(`/api/intelligence/channel-activity?from=${from}&to=${to}`),
+      api(`/api/intelligence/activity-heatmap?from=${from}&to=${to}`),
+      api(`/api/intelligence/role-analytics?from=${from}&to=${to}`),
+      api(`/api/intelligence/weekly-comparison`),
+      api(`/api/intelligence/reports`),
+      api(`/api/intelligence/settings`),
+    ]);
+
+    // Header
+    if (overview.available) {
+      const g = overview.guild;
+      document.getElementById('intel-server-name').textContent = g.name || 'Blade X';
+      document.getElementById('intel-server-id').textContent = g.id;
+      const avatar = g.icon ? g.icon : null;
+      const avatarEl = document.getElementById('intel-server-avatar');
+      if (avatar) { avatarEl.innerHTML = `<img src="${g.icon}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`; }
+      document.getElementById('intel-status').querySelector('.intel-status-text').textContent = overview.available ? 'البوت متصل وجمع البيانات نشط' : 'البوت غير متصل';
+      document.getElementById('intel-status').classList.toggle('intel-status-online', overview.available);
+    }
+
+    // Overview cards
+    document.getElementById('intel-total-members').textContent = overview.counts?.members ?? '—';
+    document.getElementById('intel-total-members-sub').textContent = `${overview.counts?.humans ?? 0} بشر · ${overview.counts?.bots ?? 0} بوت`;
+    document.getElementById('intel-today-joined').textContent = overview.today?.joined ?? '—';
+    document.getElementById('intel-today-left').textContent = overview.today?.left ?? '—';
+    const net = (overview.today?.joined ?? 0) - (overview.today?.left ?? 0);
+    document.getElementById('intel-net-growth').textContent = net >= 0 ? `+${net}` : net.toString();
+    document.getElementById('intel-net-growth').classList.toggle('intel-positive', net >= 0);
+
+    // Member growth chart
+    const growthLabels = growth.snapshots.map(s => s.date);
+    drawLineChart('intel-member-growth-chart', growthLabels, [
+      { label: 'انضم', values: growth.snapshots.map(s => s.joined), color: '#22c55e' },
+      { label: 'غادر', values: growth.snapshots.map(s => s.left), color: '#ef4444' },
+      { label: 'صافي', values: growth.snapshots.map(s => s.net), color: '#c3c3c3' },
+    ]);
+    const legendHtml = ['انضم', 'غادر', 'صافي'].map((l, i) => {
+      const c = ['#22c55e', '#ef4444', '#c3c3c3'][i];
+      return `<span class="intel-legend-item"><span class="intel-legend-dot" style="background:${c}"></span>${l}</span>`;
+    }).join('');
+    document.getElementById('intel-member-growth-legend').innerHTML = legendHtml;
+
+    // Growth comparison badge
+    const compEl = document.getElementById('intel-growth-comparison');
+    if (comparison.metrics) {
+      const netMetric = comparison.metrics.find(m => m.key === 'net');
+      if (netMetric) {
+        const dir = netMetric.direction === 'up' ? '↑' : netMetric.direction === 'down' ? '↓' : '→';
+        compEl.innerHTML = `مقارنة بالأسبوع الماضي: ${dir} ${Math.abs(netMetric.change ?? 0)} (${netMetric.pct ?? 0}%)`;
+        compEl.className = `comp-badge comp-${netMetric.status}`;
+      }
+    }
+
+    // Channel activity
+    drawBarChart('intel-channel-activity-chart', channels.channels?.map((c, i) => ({
+      label: c.channelName,
+      value: c.messageCount,
+    })) || []);
+    const channelList = document.getElementById('intel-channel-list');
+    channelList.innerHTML = (channels.channels || []).map(c => `
+      <div class="intel-channel-item">
+        <div class="intel-channel-rank">#${c.rank}</div>
+        <div class="intel-channel-name">${escapeHtml(c.channelName)}</div>
+        <div class="intel-channel-bar">
+          <div class="intel-channel-bar-fill" style="width:${c.percentage}%"></div>
+        </div>
+        <div class="intel-channel-count">${c.messageCount} رسالة</div>
+      </div>
+    `).join('');
+
+    // Heatmap
+    drawHeatmap('intel-activity-heatmap', heatmap.days || [], heatmap.maxCount || 1);
+    document.getElementById('intel-h-most-day').textContent = heatmap.mostActiveDay || '—';
+    document.getElementById('intel-h-most-hour').textContent = heatmap.mostActiveHour !== null ? `${heatmap.mostActiveHour}:00` : '—';
+    document.getElementById('intel-h-quietest').textContent = heatmap.quietestHour !== null ? `${heatmap.quietestHour}:00` : '—';
+
+    // Role analytics
+    const roleList = document.getElementById('intel-role-list');
+    const topRoles = (roles.roles || []).slice(0, 8);
+    roleList.innerHTML = topRoles.map(r => `
+      <div class="intel-role-item">
+        <div class="intel-role-color" style="background:#${r.color.toString(16).padStart(6, '0') || '#c3c3c3'}"></div>
+        <div class="intel-role-info">
+          <div class="intel-role-name">${escapeHtml(r.roleName)}</div>
+          <div class="intel-role-stat">${r.memberCount} عضو · ${r.percentage}%</div>
+        </div>
+        <div class="intel-role-count">${r.memberCount}</div>
+      </div>
+    `).join('');
+
+    // Weekly comparison
+    const compTable = document.getElementById('intel-comparison-table');
+    compTable.innerHTML = `
+      <table class="table intel-comparison-table">
+        <thead><tr><th>المؤشر</th><th>هذا الأسبوع</th><th>الأسبوع الماضي</th><th>التغير</th><th>النسبة</th><th>الاتجاه</th></tr></thead>
+        <tbody>
+          ${comparison.metrics?.map(m => `
+            <tr>
+              <td>${escapeHtml(m.label)}</td>
+              <td>${m.this}</td>
+              <td>${m.last}</td>
+              <td class="intel-comp-change ${m.direction}">${m.change > 0 ? '+' : ''}${m.change}</td>
+              <td>${m.pct !== null ? m.pct + '%' : 'بيانات جديدة'}</td>
+              <td><span class="intel-dir-${m.direction}">${m.direction === 'up' ? '↑' : m.direction === 'down' ? '↓' : '→'}</span></td>
+            </tr>
+          `).join('') ?? ''}
+        </tbody>
+      </table>
+    `;
+
+    // Reports list
+    const reportsList = document.getElementById('intel-reports-list');
+    if (reports.length === 0) {
+      reportsList.innerHTML = '<div class="empty">لا توجد تقارير أسبوعية بعد. اضغط "إنشاء تقرير الآن" لإنشاء أول تقرير.</div>';
+    } else {
+      reportsList.innerHTML = reports.map(r => {
+        const rd = typeof r.report_data === 'string' ? JSON.parse(r.report_data) : r.report_data;
+        return `
+          <div class="intel-report-item">
+            <div class="intel-report-header">
+              <div class="intel-report-week">الأسبوع ${r.week_start} → ${r.week_end}</div>
+              <div class="intel-report-date">${formatDate(r.generated_at)}</div>
+            </div>
+            <div class="intel-report-stats">
+              <div class="intel-report-stat">
+                <div class="intel-report-stat-value">${rd.overview?.totalMembers ?? '—'}</div>
+                <div class="intel-report-stat-label">إجمالي الأعضاء</div>
+              </div>
+              <div class="intel-report-stat">
+                <div class="intel-report-stat-value">${rd.growth?.totalJoined ?? '—'}</div>
+                <div class="intel-report-stat-label">انضموا هذا الأسبوع</div>
+              </div>
+              <div class="intel-report-stat">
+                <div class="intel-report-stat-value">${rd.growth?.totalLeft ?? '—'}</div>
+                <div class="intel-report-stat-label">غادروا هذا الأسبوع</div>
+              </div>
+              <div class="intel-report-stat">
+                <div class="intel-report-stat-value">${rd.channels?.totalMessages ?? '—'}</div>
+                <div class="intel-report-stat-label">إجمالي الرسائل</div>
+              </div>
+            </div>
+            <div class="intel-report-actions">
+              <button class="btn-secondary intel-view-report" data-week="${r.week_start}">عرض التفاصيل</button>
+              <button class="btn-danger-ghost intel-delete-report" data-week="${r.week_start}">حذف</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      document.querySelectorAll('.intel-delete-report').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const week = btn.dataset.week;
+          if (!confirm('هل أنت متأكد من حذف هذا التقرير؟')) return;
+          try {
+            await api(`/api/intelligence/reports/${week}`, { method: 'DELETE' });
+            pageIntelligence();
+          } catch (e) { toast(`فشل الحذف: ${e.message}`, 'error'); }
+        });
+      });
+    }
+
+    // Generate report button
+    document.getElementById('intel-generate-report').addEventListener('click', async () => {
+      try {
+        const result = await api('/api/intelligence/reports/generate', { method: 'POST' });
+        toast(result.alreadyExists ? 'تقرير هذا الأسبوع موجود بالفعل' : 'تم إنشاء التقرير بنجاح', 'success');
+        pageIntelligence();
+      } catch (e) { toast(`فشل الإنشاء: ${e.message}`, 'error'); }
+    });
+
+    // Settings button
+    document.getElementById('intel-report-settings').addEventListener('click', () => {
+      const s = settings;
+      const enabled = confirm(`إعدادات التقارير الأسبوعية:\nالحالي: ${s.enabled ? 'مفعل' : 'معطل'}\nاليوم: ${s.day}\nالوقت: ${s.time}\nالمنطقة الزمنية: ${s.timezone}\n\nهل تريد تفعيل/تعطيل التقارير الأسبوعية؟`);
+      api('/api/intelligence/settings', {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: !s.enabled,
+          day: s.day,
+          time: s.time,
+          timezone: s.timezone,
+          keepReports: s.keepReports,
+        }),
+      }).then(() => toast('تم تحديث الإعدادات', 'success')).catch(e => toast(`فشل: ${e.message}`, 'error'));
+    });
+
+    // Draw charts after DOM is ready
+    setTimeout(() => {
+      drawLineChart('intel-member-growth-chart', growthLabels, [
+        { label: 'انضم', values: growth.snapshots.map(s => s.joined), color: '#22c55e' },
+        { label: 'غادر', values: growth.snapshots.map(s => s.left), color: '#ef4444' },
+        { label: 'صافي', values: growth.snapshots.map(s => s.net), color: '#c3c3c3' },
+      ]);
+      drawBarChart('intel-channel-activity-chart', (channels.channels || []).map((c, i) => ({
+        label: c.channelName,
+        value: c.messageCount,
+      })));
+      drawHeatmap('intel-activity-heatmap', heatmap.days || [], heatmap.maxCount || 1);
+    }, 100);
+
+  } catch (e) {
+    contentArea.innerHTML = `
+      <div class="panel">
+        <div class="panel-header"><div class="panel-title">❌ فشل تحميل بيانات الذكاء الاصطناعي</div></div>
+        <div class="panel-desc">${escapeHtml(e?.message || 'خطأ غير معروف')}</div>
+        <div class="btn-row"><button class="btn-primary" onclick="navigate('intelligence')">🔄 إعادة المحاولة</button></div>
+      </div>`;
+  }
+}
+// ============================================================
 // Router
 // ============================================================
 const pages = {
@@ -4495,6 +5035,7 @@ const pages = {
   'robrun-features': { title: 'Robrun Features', subtitle: 'القنوات، Auto Join، Info، Help، Settlement، Clan', fn: pageRobrunFeatures },
   'robrun-announcements': { title: 'Robrun Announcements', subtitle: 'إدارة إعلانات ROB RUN وConflict', fn: pageRobrunAnnouncements },
   'robrun-wipe': { title: 'Robrun Wipe Manager', subtitle: 'تنظيف القنوات الدوري والآمن', fn: pageRobrunWipe },
+  intelligence: { title: 'Server Intelligence', subtitle: 'مركز الذكاء والتحليلات للسيرفر', fn: pageIntelligence },
   settings: { title: 'Settings', subtitle: 'معلومات النظام', fn: pageSettings },
 };
 

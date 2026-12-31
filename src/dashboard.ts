@@ -21,6 +21,9 @@ import {
   listSpamSessions, getSpamSession, getSpamSessionMessages,
   getTotalMediaFilesSize, countMediaFiles, countMediaPosts,
   countArchivedMedia, countDiskMedia,
+  getIntelligenceSetting, setIntelligenceSetting, getAllIntelligenceSettings,
+  getHourlyActivity, getDailyMemberSnapshots, getRoleUsageSnapshots,
+  createWeeklyReport, getWeeklyReports, getWeeklyReport, deleteWeeklyReport,
   default as db,
 } from './database.js';
 import { getTextsByPrefix } from './texts.js';
@@ -980,6 +983,384 @@ app.get('/api/spam/session/:id', requireAuth, async (req: Request, res: Response
     const s = await getSpamSession(Number(req.params.id));
     if (!s) { res.status(404).json({ error: 'not found' }); return; }
     res.json({ ...s, messages: await getSpamSessionMessages(s.id) });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+// ============================================================
+// Server Intelligence API
+// ============================================================
+
+function parseDateRange(req: Request): { from: string; to: string } {
+  const from = String(req.query.from || '');
+  const to = String(req.query.to || '');
+  const now = new Date();
+  const defaultTo = now.toISOString().slice(0, 10);
+  const defaultFrom = new Date(now);
+  defaultFrom.setUTCDate(defaultFrom.getUTCDate() - 30);
+  return { from: from || defaultFrom.toISOString().slice(0, 10), to: to || defaultTo };
+}
+
+app.get('/api/intelligence/overview', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const client = (globalThis as any).__bladeClient;
+    const guild = client?.guilds?.cache?.get(config.guildId);
+    if (!guild) { res.json({ available: false, reason: 'Guild not ready' }); return; }
+
+    const members = guild.members.cache;
+    const humans = members.filter((m: any) => !m.user.bot).size;
+    const bots = members.filter((m: any) => m.user.bot).size;
+    const channels = guild.channels.cache;
+    const textChannels = channels.filter((c: any) => c.type === 0).size;
+    const voiceChannels = channels.filter((c: any) => c.type === 2).size;
+
+    // Today's joins/leaves from member_history
+    const now = Date.now();
+    const todayStart = new Date(now); todayStart.setUTCHours(0, 0, 0, 0);
+    const todayEnd = new Date(todayStart); todayEnd.setUTCDate(todayEnd.getUTCDate() + 1);
+
+    const joinedRes = await db.execute({
+      sql: 'SELECT COUNT(*) as c FROM member_history WHERE event_type = ? AND created_at >= ? AND created_at < ?',
+      args: ['join', todayStart.getTime(), todayEnd.getTime()],
+    });
+    const leftRes = await db.execute({
+      sql: 'SELECT COUNT(*) as c FROM member_history WHERE event_type = ? AND created_at >= ? AND created_at < ?',
+      args: ['leave', todayStart.getTime(), todayEnd.getTime()],
+    });
+
+    res.json({
+      available: true,
+      guild: { name: guild.name, id: guild.id, icon: guild.iconURL({ size: 128 }), ownerId: guild.ownerId, created: guild.createdTimestamp, boosts: guild.premiumSubscriptionCount ?? 0 },
+      counts: { members: guild.memberCount, humans, bots, textChannels, voiceChannels, roles: guild.roles.cache.size },
+      today: { joined: Number(joinedRes.rows[0]?.c ?? 0), left: Number(leftRes.rows[0]?.c ?? 0) },
+      dataCollectionStarted: true,
+    });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/member-growth', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { from, to } = parseDateRange(req);
+    const snapshots = await getDailyMemberSnapshots(from, to);
+    const history = await db.execute({
+      sql: 'SELECT event_type, created_at FROM member_history WHERE created_at >= ? AND created_at <= ? ORDER BY created_at',
+      args: [new Date(from).getTime(), new Date(to).getTime() + 86400000],
+    });
+
+    const daily: Record<string, { joined: number; left: number }> = {};
+    for (const row of history.rows) {
+      const d = new Date(Number(row.created_at)).toISOString().slice(0, 10);
+      if (!daily[d]) daily[d] = { joined: 0, left: 0 };
+      if (row.event_type === 'join') daily[d].joined++;
+      else if (row.event_type === 'leave') daily[d].left++;
+    }
+
+    res.json({
+      from, to,
+      snapshots: snapshots.map((s: any) => ({
+        date: s.date,
+        member_count: Number(s.member_count),
+        humans: Number(s.human_count),
+        bots: Number(s.bot_count),
+        joined: Number(s.joined ?? 0),
+        left: Number(s.left ?? 0),
+        net: Number(s.joined ?? 0) - Number(s.left ?? 0),
+      })),
+      daily: Object.entries(daily).map(([d, v]) => ({ date: d, ...v })),
+    });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/channel-activity', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { from, to } = parseDateRange(req);
+    const activity = await getHourlyActivity(from, to);
+
+    const channelTotals: Record<string, { count: number; name: string }> = {};
+    for (const row of activity) {
+      const cid = String(row.channel_id);
+      const cnt = Number(row.message_count ?? 0);
+      if (!channelTotals[cid]) channelTotals[cid] = { count: 0, name: cid };
+      channelTotals[cid].count += cnt;
+    }
+
+    const client = (globalThis as any).__bladeClient;
+    const guild = client?.guilds?.cache?.get(config.guildId);
+    if (guild) {
+      for (const cid of Object.keys(channelTotals)) {
+        const ch = guild.channels.cache.get(cid);
+        if (ch) channelTotals[cid].name = ch.name;
+      }
+    }
+
+    const sorted = Object.entries(channelTotals)
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 10)
+      .map(([cid, info], index) => ({ rank: index + 1, channelId: cid, channelName: info.name, messageCount: info.count, percentage: 0 }));
+
+    const total = sorted.reduce((sum, c) => sum + c.messageCount, 0);
+    for (const c of sorted) c.percentage = total > 0 ? Math.round((c.messageCount / total) * 100) : 0;
+
+    res.json({ from, to, total, channels: sorted });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/activity-heatmap', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { from, to } = parseDateRange(req);
+    const activity = await getHourlyActivity(from, to);
+
+    const heatmap: Record<string, Record<number, number>> = {};
+    for (const row of activity) {
+      const d = new Date(`${row.date}T00:00:00Z`);
+      const dayName = d.toLocaleDateString('en-US', { weekday: 'long' });
+      const hour = Number(row.hour);
+      const cnt = Number(row.message_count ?? 0);
+      if (!heatmap[dayName]) heatmap[dayName] = {};
+      heatmap[dayName][hour] = (heatmap[dayName][hour] ?? 0) + cnt;
+    }
+
+    const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const result = dayOrder.map(day => ({
+      day,
+      hours: Array.from({ length: 24 }, (_, h) => ({ hour: h, count: heatmap[day]?.[h] ?? 0 })),
+    }));
+
+    let maxCount = 0;
+    for (const day of result) {
+      for (const h of day.hours) if (h.count > maxCount) maxCount = h.count;
+    }
+
+    const totalsByDay = result.map(d => ({ day: d.day, total: d.hours.reduce((s, h) => s + h.count, 0) }));
+    const mostActiveDay = totalsByDay.sort((a, b) => b.total - a.total)[0];
+    const allHourTotals: Record<number, number> = {};
+    for (const day of result) {
+      for (const h of day.hours) allHourTotals[h.hour] = (allHourTotals[h.hour] ?? 0) + h.count;
+    }
+    const mostActiveHour = Object.entries(allHourTotals).sort((a, b) => b[1] - a[1])[0];
+
+    res.json({ from, to, maxCount, days: result, mostActiveDay: mostActiveDay ? mostActiveDay.day : null, mostActiveHour: mostActiveHour ? Number(mostActiveHour[0]) : null, quietestHour: Object.entries(allHourTotals).sort((a, b) => a[1] - b[1])[0] ? Number(Object.entries(allHourTotals).sort((a, b) => a[1] - b[1])[0][0]) : null });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/role-analytics', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { from, to } = parseDateRange(req);
+    const snapshots = await getRoleUsageSnapshots(from, to);
+
+    const client = (globalThis as any).__bladeClient;
+    const guild = client?.guilds?.cache?.get(config.guildId);
+    const members = guild?.members?.cache;
+    const totalMembers = members?.size ?? 1;
+
+    const roleMap: Record<string, { name: string; color: number; count: number; dates: string[] }> = {};
+    for (const row of snapshots) {
+      const rid = String(row.role_id);
+      if (!roleMap[rid]) roleMap[rid] = { name: String(row.role_name), color: Number(row.color ?? 0), count: Number(row.member_count ?? 0), dates: [] };
+      roleMap[rid].count = Math.max(roleMap[rid].count, Number(row.member_count ?? 0));
+      roleMap[rid].dates.push(String(row.date));
+    }
+
+    const roles = Object.entries(roleMap).map(([rid, info]) => ({
+      roleId: rid,
+      roleName: info.name,
+      color: info.color,
+      memberCount: info.count,
+      percentage: totalMembers > 0 ? Math.round((info.count / totalMembers) * 100) : 0,
+    })).sort((a, b) => b.memberCount - a.memberCount);
+
+    res.json({ from, to, totalMembers, roles });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/weekly-comparison', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const now = new Date();
+    const thisWeekStart = new Date(now);
+    thisWeekStart.setUTCDate(thisWeekStart.getUTCDate() - thisWeekStart.getUTCDay());
+    thisWeekStart.setUTCHours(0, 0, 0, 0);
+    const thisWeekEnd = new Date(thisWeekStart); thisWeekEnd.setUTCDate(thisWeekEnd.getUTCDate() + 7);
+
+    const lastWeekStart = new Date(thisWeekStart); lastWeekStart.setUTCDate(lastWeekStart.getUTCDate() - 7);
+    const lastWeekEnd = new Date(thisWeekStart);
+
+    const thisFrom = thisWeekStart.toISOString().slice(0, 10);
+    const thisTo = thisWeekEnd.toISOString().slice(0, 10);
+    const lastFrom = lastWeekStart.toISOString().slice(0, 10);
+    const lastTo = lastWeekEnd.toISOString().slice(0, 10);
+
+    const [thisSnapshots, lastSnapshots] = await Promise.all([
+      getDailyMemberSnapshots(thisFrom, thisTo),
+      getDailyMemberSnapshots(lastFrom, lastTo),
+    ]);
+
+    const thisHistory = await db.execute({
+      sql: 'SELECT event_type, created_at FROM member_history WHERE created_at >= ? AND created_at < ?',
+      args: [thisWeekStart.getTime(), thisWeekEnd.getTime()],
+    });
+    const lastHistory = await db.execute({
+      sql: 'SELECT event_type, created_at FROM member_history WHERE created_at >= ? AND created_at < ?',
+      args: [lastWeekStart.getTime(), lastWeekEnd.getTime()],
+    });
+
+    const countByType = (rows: any[], type: string) => rows.filter((r: any) => r.event_type === type).length;
+
+    const thisJoined = countByType(thisHistory.rows, 'join');
+    const thisLeft = countByType(thisHistory.rows, 'leave');
+    const lastJoined = countByType(lastHistory.rows, 'join');
+    const lastLeft = countByType(lastHistory.rows, 'leave');
+
+    const thisActivity = await getHourlyActivity(thisFrom, thisTo);
+    const lastActivity = await getHourlyActivity(lastFrom, lastTo);
+    const thisMessages = thisActivity.reduce((s, r) => s + Number(r.message_count ?? 0), 0);
+    const lastMessages = lastActivity.reduce((s, r) => s + Number(r.message_count ?? 0), 0);
+
+    const activeChannelsThis = new Set(thisActivity.map((r: any) => r.channel_id)).size;
+    const activeChannelsLast = new Set(lastActivity.map((r: any) => r.channel_id)).size;
+
+    const client = (globalThis as any).__bladeClient;
+    const guild = client?.guilds?.cache?.get(config.guildId);
+    const activeMembersThis = guild?.members?.cache.size ?? 0;
+
+    const metrics = [
+      { key: 'joined', label: 'الأعضاء الجدد', this: thisJoined, last: lastJoined },
+      { key: 'left', label: 'المغادرون', this: thisLeft, last: lastLeft },
+      { key: 'net', label: 'الصافي', this: thisJoined - thisLeft, last: lastJoined - lastLeft },
+      { key: 'messages', label: 'الرسائل', this: thisMessages, last: lastMessages },
+      { key: 'channels', label: 'القنوات النشطة', this: activeChannelsThis, last: activeChannelsLast },
+      { key: 'members', label: 'إجمالي الأعضاء', this: activeMembersThis, last: guild?.memberCount ?? 0 },
+    ];
+
+    const comparison = metrics.map(m => {
+      const change = m.this - m.last;
+      const pct = m.last === 0 ? null : Math.round((change / Math.abs(m.last)) * 100);
+      return {
+        ...m,
+        change,
+        pct,
+        direction: change > 0 ? 'up' : change < 0 ? 'down' : 'neutral',
+        status: m.last === 0 ? 'new' : change > 0 ? 'up' : change < 0 ? 'down' : 'neutral',
+      };
+    });
+
+    res.json({ thisWeek: { from: thisFrom, to: thisTo }, lastWeek: { from: lastFrom, to: lastTo }, metrics: comparison });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/reports', requireAuth, async (_req: Request, res: Response) => {
+  try { res.json(await getWeeklyReports(50)); } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/reports/:weekStart', requireAuth, async (req, res: Response) => {
+  try {
+    const report = await getWeeklyReport(String(req.params.weekStart));
+    if (!report) { res.status(404).json({ error: 'not found' }); return; }
+    res.json(report);
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.delete('/api/intelligence/reports/:weekStart', requireAuth, async (req, res: Response) => {
+  try {
+    const ok = await deleteWeeklyReport(String(req.params.weekStart));
+    if (!ok) { res.status(404).json({ error: 'not found' }); return; }
+    res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.post('/api/intelligence/reports/generate', requireAuth, async (req, res: Response) => {
+  try {
+    const client = (globalThis as any).__bladeClient;
+    const guild = client?.guilds?.cache?.get(config.guildId);
+    if (!guild) { res.status(400).json({ error: 'Guild not ready' }); return; }
+
+    const now = new Date();
+    const weekStart = new Date(now);
+    weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+    weekStart.setUTCHours(0, 0, 0, 0);
+    const weekEnd = new Date(weekStart); weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+
+    const ws = weekStart.toISOString().slice(0, 10);
+    const we = weekEnd.toISOString().slice(0, 10);
+
+    const existing = await getWeeklyReport(ws);
+    if (existing) { res.json({ ok: true, weekStart: ws, alreadyExists: true, report: existing }); return; }
+
+    const [overview, growth, channels, heatmap, roles, comparison] = await Promise.all([
+      (async () => {
+        const members = guild.members.cache;
+        const humans = members.filter((m: any) => !m.user.bot).size;
+        const bots = members.filter((m: any) => m.user.bot).size;
+        return { totalMembers: members.size, humans, bots, channels: guild.channels.cache.size, roles: guild.roles.cache.size };
+      })(),
+      (async () => {
+        const snaps = await getDailyMemberSnapshots(ws, we);
+        return { snapshots: snaps, totalJoined: snaps.reduce((s, r) => s + Number(r.joined ?? 0), 0), totalLeft: snaps.reduce((s, r) => s + Number(r.left ?? 0), 0) };
+      })(),
+      (async () => {
+        const act = await getHourlyActivity(ws, we);
+        return { totalMessages: act.reduce((s, r) => s + Number(r.message_count ?? 0), 0), activeChannels: new Set(act.map((r: any) => r.channel_id)).size };
+      })(),
+      (async () => {
+        const act = await getHourlyActivity(ws, we);
+        const dayTotals: Record<string, number> = {};
+        for (const r of act) {
+          const d = new Date(`${r.date}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long' });
+          dayTotals[d] = (dayTotals[d] ?? 0) + Number(r.message_count ?? 0);
+        }
+        return dayTotals;
+      })(),
+      (async () => {
+        const snaps = await getRoleUsageSnapshots(ws, we);
+        return snaps;
+      })(),
+      (async () => {
+        // Simple comparison placeholder
+        return { note: 'Compare with previous week data' };
+      })(),
+    ]);
+
+    const reportData = {
+      generatedAt: Date.now(),
+      guild: { name: guild.name, id: guild.id },
+      period: { weekStart: ws, weekEnd: we },
+      overview,
+      growth,
+      channels,
+      heatmap,
+      roles,
+      comparison,
+    };
+
+    const generatedBy = (req.session as any)?.user?.username ?? 'dashboard';
+    const id = await createWeeklyReport(ws, we, reportData, generatedBy);
+
+    res.json({ ok: true, id, weekStart: ws, weekEnd: we, report: reportData });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/intelligence/settings', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const settings = await getAllIntelligenceSettings();
+    res.json({
+      enabled: settings.intelligence_weekly_reports_enabled === 'true',
+      day: Number(settings.intelligence_weekly_report_day ?? 1),
+      time: settings.intelligence_weekly_report_time ?? '09:00',
+      timezone: settings.intelligence_weekly_report_timezone ?? 'UTC',
+      keepReports: settings.intelligence_keep_reports !== 'false',
+    });
+  } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+app.post('/api/intelligence/settings', requireAuth, async (req, res: Response) => {
+  try {
+    const { enabled, day, time, timezone, keepReports } = req.body as {
+      enabled?: boolean; day?: number; time?: string; timezone?: string; keepReports?: boolean;
+    };
+    await setIntelligenceSetting('intelligence_weekly_reports_enabled', String(enabled ?? false));
+    await setIntelligenceSetting('intelligence_weekly_report_day', String(day ?? 1));
+    await setIntelligenceSetting('intelligence_weekly_report_time', time ?? '09:00');
+    await setIntelligenceSetting('intelligence_weekly_report_timezone', timezone ?? 'UTC');
+    await setIntelligenceSetting('intelligence_keep_reports', String(keepReports ?? true));
+    res.json({ ok: true });
   } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
 });
 

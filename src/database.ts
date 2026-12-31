@@ -66,7 +66,12 @@ export async function initDatabase(): Promise<void> {
     `CREATE TABLE IF NOT EXISTS nuke_events (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, event_type TEXT NOT NULL, executor_id TEXT, target_id TEXT, details TEXT, severity TEXT DEFAULT 'medium', action_taken TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS spam_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, user_id TEXT NOT NULL, violation_type TEXT NOT NULL, detected_at INTEGER NOT NULL, window_start INTEGER NOT NULL, window_ms INTEGER NOT NULL, message_count INTEGER NOT NULL, channels_json TEXT NOT NULL, punishment TEXT, punished_at INTEGER, deleted_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0, status TEXT DEFAULT 'pending', details TEXT, created_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS spam_session_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, message_id TEXT NOT NULL, channel_id TEXT NOT NULL, timestamp INTEGER NOT NULL, deleted INTEGER DEFAULT 0, delete_error TEXT)`,
-    `CREATE TABLE IF NOT EXISTS componentsv2_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, panel_type TEXT NOT NULL, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, backup_json TEXT, converted_at INTEGER, created_at INTEGER NOT NULL, UNIQUE(message_id))`
+    `CREATE TABLE IF NOT EXISTS componentsv2_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, panel_type TEXT NOT NULL, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, backup_json TEXT, converted_at INTEGER, created_at INTEGER NOT NULL, UNIQUE(message_id))`,
+  `CREATE TABLE IF NOT EXISTS intelligence_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS hourly_activity (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT NOT NULL, date TEXT NOT NULL, hour INTEGER NOT NULL, message_count INTEGER DEFAULT 0, created_at INTEGER NOT NULL, UNIQUE(channel_id, date, hour))`,
+  `CREATE TABLE IF NOT EXISTS daily_member_snapshot (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, member_count INTEGER NOT NULL, human_count INTEGER NOT NULL, bot_count INTEGER NOT NULL, joined INTEGER DEFAULT 0, left INTEGER DEFAULT 0, created_at INTEGER NOT NULL, UNIQUE(date))`,
+  `CREATE TABLE IF NOT EXISTS role_usage_snapshot (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, role_id TEXT NOT NULL, role_name TEXT NOT NULL, color INTEGER DEFAULT 0, member_count INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(date, role_id))`,
+  `CREATE TABLE IF NOT EXISTS weekly_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, week_start TEXT NOT NULL, week_end TEXT NOT NULL, report_data TEXT NOT NULL, generated_at INTEGER NOT NULL, generated_by TEXT, status TEXT DEFAULT 'completed', UNIQUE(week_start))`
   ];
 
   for (const query of schemaQueries) {
@@ -776,6 +781,109 @@ export async function listCv2Jobs(guildId: string, status?: string): Promise<Cv2
   }
   const res = await client.execute({ sql: 'SELECT * FROM componentsv2_jobs WHERE guild_id = ? ORDER BY created_at DESC', args: [guildId] });
   return res.rows as unknown as Cv2JobRow[];
+}
+
+// ============================================================
+// Server Intelligence — Database helpers
+// ============================================================
+
+export async function getIntelligenceSetting(key: string): Promise<string | null> {
+  const res = await client.execute({ sql: 'SELECT value FROM intelligence_settings WHERE key = ?', args: [key] });
+  return res.rows[0] ? String(res.rows[0].value) : null;
+}
+
+export async function setIntelligenceSetting(key: string, value: string): Promise<void> {
+  await client.execute({
+    sql: 'INSERT INTO intelligence_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    args: [key, value],
+  });
+}
+
+export async function getAllIntelligenceSettings(): Promise<Record<string, string>> {
+  const res = await client.execute('SELECT key, value FROM intelligence_settings');
+  const out: Record<string, string> = {};
+  for (const row of res.rows) out[String(row.key)] = String(row.value);
+  return out;
+}
+
+export async function incrementHourlyActivity(channelId: string): Promise<void> {
+  const now = Date.now();
+  const date = new Date(now).toISOString().slice(0, 10);
+  const hour = new Date(now).getUTCHours();
+  await client.execute({
+    sql: `INSERT INTO hourly_activity (channel_id, date, hour, message_count, created_at) VALUES (?, ?, ?, 1, ?)
+          ON CONFLICT(channel_id, date, hour) DO UPDATE SET message_count = message_count + 1, created_at = excluded.created_at`,
+    args: [channelId, date, hour, now],
+  });
+}
+
+export async function getHourlyActivity(dateFrom: string, dateTo: string): Promise<any[]> {
+  const res = await client.execute({
+    sql: 'SELECT channel_id, date, hour, SUM(message_count) as message_count FROM hourly_activity WHERE date >= ? AND date <= ? GROUP BY channel_id, date, hour ORDER BY date, hour',
+    args: [dateFrom, dateTo],
+  });
+  return res.rows as unknown as any[];
+}
+
+export async function upsertDailyMemberSnapshot(date: string, memberCount: number, humanCount: number, botCount: number, joined: number, leftCount: number): Promise<void> {
+  const now = Date.now();
+  await client.execute({
+    sql: `INSERT INTO daily_member_snapshot (date, member_count, human_count, bot_count, joined, left, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(date) DO UPDATE SET member_count = excluded.member_count, human_count = excluded.human_count, bot_count = excluded.bot_count, joined = excluded.joined, left = excluded.left, created_at = excluded.created_at`,
+    args: [date, memberCount, humanCount, botCount, joined, leftCount, now],
+  });
+}
+
+export async function getDailyMemberSnapshots(dateFrom: string, dateTo: string): Promise<any[]> {
+  const res = await client.execute({
+    sql: 'SELECT * FROM daily_member_snapshot WHERE date >= ? AND date <= ? ORDER BY date',
+    args: [dateFrom, dateTo],
+  });
+  return res.rows as unknown as any[];
+}
+
+export async function upsertRoleUsageSnapshot(date: string, roleId: string, roleName: string, color: number, memberCount: number): Promise<void> {
+  const now = Date.now();
+  await client.execute({
+    sql: `INSERT INTO role_usage_snapshot (date, role_id, role_name, color, member_count, created_at) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(date, role_id) DO UPDATE SET role_name = excluded.role_name, color = excluded.color, member_count = excluded.member_count, created_at = excluded.created_at`,
+    args: [date, roleId, roleName, color, memberCount, now],
+  });
+}
+
+export async function getRoleUsageSnapshots(dateFrom: string, dateTo: string): Promise<any[]> {
+  const res = await client.execute({
+    sql: 'SELECT * FROM role_usage_snapshot WHERE date >= ? AND date <= ? ORDER BY date, member_count DESC',
+    args: [dateFrom, dateTo],
+  });
+  return res.rows as unknown as any[];
+}
+
+export async function createWeeklyReport(weekStart: string, weekEnd: string, reportData: any, generatedBy: string | null): Promise<number> {
+  const now = Date.now();
+  const res = await client.execute({
+    sql: `INSERT INTO weekly_reports (week_start, week_end, report_data, generated_at, generated_by, status) VALUES (?, ?, ?, ?, ?, 'completed')
+          ON CONFLICT(week_start) DO UPDATE SET week_end = excluded.week_end, report_data = excluded.report_data, generated_at = excluded.generated_at, generated_by = excluded.generated_by, status = 'completed'`,
+    args: [weekStart, weekEnd, JSON.stringify(reportData), now, generatedBy],
+  });
+  return Number(res.lastInsertRowid);
+}
+
+export async function getWeeklyReports(limit = 50): Promise<any[]> {
+  const res = await client.execute({ sql: 'SELECT * FROM weekly_reports ORDER BY week_start DESC LIMIT ?', args: [limit] });
+  return res.rows as unknown as any[];
+}
+
+export async function getWeeklyReport(weekStart: string): Promise<any | undefined> {
+  const res = await client.execute({ sql: 'SELECT * FROM weekly_reports WHERE week_start = ?', args: [weekStart] });
+  if (res.rows.length === 0) return undefined;
+  const row = res.rows[0];
+  return { ...row, report_data: typeof row.report_data === 'string' ? JSON.parse(row.report_data) : row.report_data };
+}
+
+export async function deleteWeeklyReport(weekStart: string): Promise<boolean> {
+  const res = await client.execute({ sql: 'DELETE FROM weekly_reports WHERE week_start = ?', args: [weekStart] });
+  return (res.rowsAffected ?? 0) > 0;
 }
 
 export async function closeDatabase(): Promise<void> {
