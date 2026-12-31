@@ -3,11 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#2a2a2a">
   <title>Blade X | Server Management</title>
+  <link rel="icon" href="/favicon.ico?v=2">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=2">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=2">
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64x64.png?v=2">
+  <link rel="icon" type="image/png" sizes="128x128" href="/favicon-128x128.png?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
+  <link rel="manifest" href="/site.webmanifest?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=2">
 </head>
 <body>
   <div id="toast-container"></div>
@@ -178,6 +187,9 @@
 
     <main class="content">
       <header class="topbar">
+        <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="فتح القائمة الجانبية">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+        </button>
         <div>
           <h2 id="page-title">Overview</h2>
           <p id="page-subtitle" class="subtitle">نظرة عامة على حالة Blade X</p>
@@ -187,6 +199,8 @@
           <span>جارٍ التحقق...</span>
         </div>
       </header>
+
+      <div class="sidebar-overlay" id="sidebar-overlay"></div>
 
       <section id="content-area" class="content-area">
         <div class="loader">جارٍ التحميل...</div>

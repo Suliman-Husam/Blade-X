@@ -418,12 +418,12 @@ function weInjectStyles() {
     .we-switch input { opacity: 0; width: 0; height: 0; }
     .we-switch .we-slider { position: absolute; cursor: pointer; inset: 0; background: #4f545c; border-radius: 22px; transition: 0.2s; }
     .we-switch .we-slider:before { content: ""; position: absolute; height: 16px; width: 16px; left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: 0.2s; }
-    .we-switch input:checked + .we-slider { background: #5865f2; }
+    .we-switch input:checked + .we-slider { background: var(--accent); }
     .we-switch input:checked + .we-slider:before { transform: translateX(18px); }
     .we-empty { font-size: 12px; color: #6d6f78; text-align: center; padding: 10px; }
     .we-btn { padding: 8px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; font-weight: 600; transition: 0.15s; }
-    .we-btn-save { background: #5865f2; color: #fff; }
-    .we-btn-save:hover { background: #4752c4; }
+    .we-btn-save { background: var(--accent); color: #fff; }
+    .we-btn-save:hover { background: var(--accent-hover); }
     .we-btn-secondary { background: #4f545c; color: #fff; }
     .we-btn-secondary:hover { background: #5d6269; }
     .we-btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -558,15 +558,15 @@ function weDrawSelection(ctx) {
     const w = ctx.measureText(weState.demoName).width, h = fontSize;
     const x = layer.x - lw, y = layer.y - h / 2 - lw;
     ctx.restore();
-    ctx.save(); ctx.strokeStyle = '#5865f2'; ctx.lineWidth = lw; ctx.setLineDash([12, 8]);
+    ctx.save(); ctx.strokeStyle = '#c3c3c3'; ctx.lineWidth = lw; ctx.setLineDash([12, 8]);
     ctx.strokeRect(x, y, w + lw * 2, h + lw * 2); ctx.setLineDash([]);
-    weDrawHandle(ctx, x + w + lw * 2, y + h + lw * 2, '#5865f2'); ctx.restore();
+    weDrawHandle(ctx, x + w + lw * 2, y + h + lw * 2, '#c3c3c3'); ctx.restore();
   }
   if (sel === 'avatar') {
     const r = layer.size / 2;
-    ctx.save(); ctx.strokeStyle = '#5865f2'; ctx.lineWidth = lw; ctx.setLineDash([12, 8]);
+    ctx.save(); ctx.strokeStyle = '#c3c3c3'; ctx.lineWidth = lw; ctx.setLineDash([12, 8]);
     ctx.beginPath(); ctx.arc(layer.x, layer.y, r + lw, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-    weDrawHandle(ctx, layer.x + r, layer.y + r, '#5865f2'); ctx.restore();
+    weDrawHandle(ctx, layer.x + r, layer.y + r, '#c3c3c3'); ctx.restore();
   }
 }
 
@@ -1661,7 +1661,7 @@ async function pageSupport() {
       </div>
       <div class="form-grid" style="margin-top:14px">
         <div class="form-row"><label>عنوان اللوحة</label><input type="text" id="sup-title" value="${escapeHtml(cfg('support_title'))}"></div>
-        <div class="form-row"><label>لون اللوحة</label><input type="color" id="sup-color" value="${cfg('support_color') || '#5865f2'}"></div>
+        <div class="form-row"><label>لون اللوحة</label><input type="color" id="sup-color" value="${cfg('support_color') || '#c3c3c3'}"></div>
       </div>
       <div class="form-row"><label>وصف اللوحة</label><textarea id="sup-desc" rows="4">${escapeHtml(cfg('support_description'))}</textarea></div>
       <div class="panel" style="background:var(--bg-elev-2); margin-top:14px; padding:14px; border-radius:10px">
@@ -1970,7 +1970,7 @@ let builderState = {
   buttons: [], 
   v2Components: [],
   v2Content: '',
-  v2Color: '#5865f2',
+  v2Color: '#c3c3c3',
   channelId: '' 
 };
 
@@ -2185,7 +2185,7 @@ function mbUpdate(field, value) { builderState[field] = value; renderBuilderPrev
 
 function mbAddEmbed() {
   if (builderState.embeds.length >= 10) { toast('الحد الأقصى 10 Embeds', 'error'); return; }
-  builderState.embeds.push({ title: '', description: '', color: '#5865f2', fields: [], timestamp: false });
+  builderState.embeds.push({ title: '', description: '', color: '#c3c3c3', fields: [], timestamp: false });
   renderBuilderEmbeds(); renderBuilderPreview();
 }
 
@@ -2212,7 +2212,7 @@ function renderBuilderEmbeds() {
       <div class="form-row"><label>العنوان</label><input type="text" value="${escapeHtml(e.title||'')}" oninput="mbUpdateEmbed(${i},'title',this.value)"></div>
       <div class="form-row"><label>الوصف</label><textarea rows="3" oninput="mbUpdateEmbed(${i},'description',this.value)">${escapeHtml(e.description||'')}</textarea></div>
       <div class="form-grid">
-        <div class="form-row"><label>اللون</label><input type="color" value="${e.color||'#5865f2'}" oninput="mbUpdateEmbed(${i},'color',this.value)"></div>
+        <div class="form-row"><label>اللون</label><input type="color" value="${e.color||'#c3c3c3'}" oninput="mbUpdateEmbed(${i},'color',this.value)"></div>
         <div class="form-row"><label>URL</label><input type="url" value="${escapeHtml(e.url||'')}" oninput="mbUpdateEmbed(${i},'url',this.value)"></div>
       </div>
       <div class="form-row"><label>Author name</label><input type="text" value="${escapeHtml(e.author?.name||'')}" oninput="mbUpdateEmbed(${i},'author',{name:this.value})"></div>
@@ -2272,7 +2272,7 @@ function renderBuilderPreview() {
     }
 
     // ✅ 2. عرض الحاوية الداخلية
-    let borderStyle = `border-left:4px solid ${builderState.v2Color || '#5865f2'};`;
+    let borderStyle = `border-left:4px solid ${builderState.v2Color || '#c3c3c3'};`;
     html += `<div style="background:#2b2d31; border-radius:8px; ${borderStyle} padding:12px; display:flex; flex-direction:column; gap:8px;">`;
 
     for (const c of builderState.v2Components) {
@@ -2320,7 +2320,7 @@ function renderBuilderPreview() {
   let html = '<div style="font-family:Tajawal,sans-serif;color:#e6e8eb">';
   if (content) html += `<div style="background:#2a2a2a;padding:14px 16px;border-radius:12px;margin-bottom:12px;white-space:pre-wrap">${escapeHtml(content)}</div>`;
   for (const e of embeds) {
-    const borderColor = e.color || '#5865f2';
+    const borderColor = e.color || '#c3c3c3';
     html += `<div style="background:#2a2a2a;border-right:4px solid ${borderColor};border-radius:8px;padding:14px 16px;margin-bottom:12px">`;
     if (e.author?.name) html += `<div style="font-size:13px;font-weight:600;color:#fff;margin-bottom:6px">${escapeHtml(e.author.name)}</div>`;
     if (e.title) html += `<div style="font-size:16px;font-weight:700;color:#fff;margin-bottom:6px">${escapeHtml(e.title)}</div>`;
@@ -2337,7 +2337,7 @@ function renderBuilderPreview() {
   if (buttons.length > 0) {
     html += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
     for (const b of buttons) {
-      const colors = { primary:'#5865f2', secondary:'#4f545c', success:'#22c55e', danger:'#ef4444', link:'#4f545c' };
+      const colors = { primary:'#c3c3c3', secondary:'#4f545c', success:'#22c55e', danger:'#ef4444', link:'#4f545c' };
       html += `<div style="padding:8px 14px;border-radius:6px;background:${colors[b.type]||'#4f545c'};color:#fff;font-size:13px;font-weight:600">${b.emoji?escapeHtml(b.emoji)+' ':''}${escapeHtml(b.label||'')}</div>`;
     }
     html += '</div>';
@@ -2454,7 +2454,7 @@ async function mbLoadDrafts() {
   builderState.buttons = full.payload.buttons || [];
   builderState.v2Components = full.payload.v2Components || [];
   builderState.v2Content = full.payload.v2Content || '';
-  builderState.v2Color = full.payload.v2Color || '#5865f2';
+  builderState.v2Color = full.payload.v2Color || '#c3c3c3';
   
   pageBuilder();
   toast('تم التحميل', 'success');
@@ -2481,7 +2481,7 @@ function mbImportJSON() {
       builderState.buttons = payload.buttons || [];
       builderState.v2Components = payload.v2Components || [];
       builderState.v2Content = payload.v2Content || '';
-      builderState.v2Color = payload.v2Color || '#5865f2';
+      builderState.v2Color = payload.v2Color || '#c3c3c3';
       pageBuilder();
       toast('تم الاستيراد', 'success');
     } catch { toast('JSON غير صالح', 'error'); }
@@ -2490,7 +2490,7 @@ function mbImportJSON() {
 }
 
 function mbReset() {
-  builderState = { mode: builderState.mode, content: '', embeds: [], buttons: [], v2Components: [], v2Content: '', v2Color: '#5865f2', channelId: builderState.channelId };
+  builderState = { mode: builderState.mode, content: '', embeds: [], buttons: [], v2Components: [], v2Content: '', v2Color: '#c3c3c3', channelId: builderState.channelId };
   pageBuilder();
 }
 
@@ -3874,7 +3874,7 @@ async function pageRobrunFeatures() {
         <div class="rb-check-row">${rbCheck('rb-f-info-enabled', 'تفعيل زر Info', f.info.enabled)}</div>
         ${rbText('rb-f-info-label', 'نص الزر', f.info.buttonLabel, { max: 80 })}
         ${rbText('rb-f-info-emoji', 'إيموجي الزر', f.info.emoji, { max: 100 })}
-        ${rbText('rb-f-info-color', 'لون التمييز (Hex)', f.info.accentColor, { max: 7, placeholder: '#5865f2' })}
+        ${rbText('rb-f-info-color', 'لون التمييز (Hex)', f.info.accentColor, { max: 7, placeholder: '#c3c3c3' })}
         ${rbText('rb-f-info-prev-emoji', 'إيموجي زر Previous', f.info.prevEmoji, { max: 100 })}
         ${rbText('rb-f-info-next-emoji', 'إيموجي زر Next', f.info.nextEmoji, { max: 100 })}
         <div class="form-row">
@@ -4544,8 +4544,22 @@ document.querySelectorAll('#main-nav a').forEach((link) => {
   link.addEventListener('click', (e) => {
     e.preventDefault();
     navigate(link.dataset.section);
+    document.body.classList.remove('sidebar-open');
   });
 });
+
+const mobileMenuBtn = $('mobile-menu-btn');
+const sidebarOverlay = $('sidebar-overlay');
+if (mobileMenuBtn) {
+  mobileMenuBtn.addEventListener('click', () => {
+    document.body.classList.toggle('sidebar-open');
+  });
+}
+if (sidebarOverlay) {
+  sidebarOverlay.addEventListener('click', () => {
+    document.body.classList.remove('sidebar-open');
+  });
+}
 
 $('logout-btn').addEventListener('click', async () => {
   await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
