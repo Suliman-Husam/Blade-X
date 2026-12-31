@@ -30,6 +30,8 @@ export interface TursoBilling {
   cycleEnd: string | null;
   daysRemaining: number | null;
   lastUpdated: number | null;
+  timeline: string | null;
+  planId: string | null;
 }
 
 export interface TursoHealth {
@@ -195,14 +197,31 @@ async function fetchPlans(org: string): Promise<{
   const plans = Array.isArray(data) ? data : data?.plans ?? [];
   // 구독 중인 플랜을 찾기 위해 가장 구체적인 항목 사용 (처음 항목 또는 활성 플랜)
   const plan = plans[0] ?? {};
+  const quotas = plan?.quotas ?? {};
   return {
-    storageLimit: pickMetric(plan, ['storage', 'storageBytes', 'storage_limit']),
-    rowsReadLimit: pickMetric(plan, ['rows_read', 'rowsRead']),
-    rowsWrittenLimit: pickMetric(plan, ['rows_written', 'rowsWritten']),
-    bytesSyncedLimit: pickMetric(plan, ['bytes_synced', 'bytesSynced']),
+    storageLimit: pickMetric(quotas, ['storage', 'storageBytes']),
+    rowsReadLimit: pickMetric(quotas, ['rowsRead', 'rows_read']),
+    rowsWrittenLimit: pickMetric(quotas, ['rowsWritten', 'rows_written']),
+    bytesSyncedLimit: pickMetric(quotas, ['bytesSynced', 'bytes_synced']),
     planName: plan?.name ?? plan?.title ?? null,
     planType: plan?.type ?? null,
   };
+}
+
+// الاشتراك الحالي للمنظمة — يجلب timeline و plan id من المصدر الموثوق
+async function fetchSubscription(org: string): Promise<{
+  planName: string | null; timeline: string | null; planId: string | null; overages: boolean | null;
+}> {
+  try {
+    const data = await tursoFetch(`/organizations/${org}/subscription`);
+    const sub = data?.subscription ?? data ?? {};
+    return {
+      planName: sub?.name ?? sub?.plan ?? null,
+      timeline: sub?.timeline ?? null,
+      planId: sub?.plan ?? null,
+      overages: sub?.overages ?? null,
+    };
+  } catch { return { planName: null, timeline: null, planId: null, overages: null }; }
 }
 
 // 단일 데이터베이스 사용량 (시간 범위)
@@ -252,7 +271,7 @@ export async function getTursoUsage(opts?: { forceRefresh?: boolean; thresholds?
     rowsWritten: { used: null, limit: null, usedPercent: null, remaining: null, status: 'unavailable' },
     syncUsage: { used: null, limit: null, usedPercent: null, remaining: null, status: 'unavailable' },
     plan: { name: null, type: null },
-    billing: { cycleStart: null, cycleEnd: null, daysRemaining: null, lastUpdated: null },
+    billing: { cycleStart: null, cycleEnd: null, daysRemaining: null, lastUpdated: null, timeline: null, planId: null },
     health: { connected: false, lastSuccessfulRequest: null, responseTimeMs: null },
     fetchedAt: null,
   };
@@ -283,11 +302,12 @@ export async function getTursoUsage(opts?: { forceRefresh?: boolean; thresholds?
     const from = new Date(Date.UTC(currentMonth.getUTCFullYear(), currentMonth.getUTCMonth(), 1)).toISOString();
     const to = new Date(Date.UTC(currentMonth.getUTCFullYear(), currentMonth.getUTCMonth() + 1, 1)).toISOString();
 
-    const [orgUsage, plans, dbUsage, dbInfo] = await Promise.all([
+    const [orgUsage, plans, dbUsage, dbInfo, subscription] = await Promise.all([
       fetchOrganizationUsage(org).catch(() => null),
       fetchPlans(org).catch(() => null),
       fetchDatabaseUsage(org, dbName, from, to).catch(() => null),
       dbName ? fetchDatabaseInfo(org, dbName).catch(() => null) : Promise.resolve({ createdAt: null, location: null }),
+      fetchSubscription(org).catch(() => null),
     ]);
 
     clearTimeout(timeoutId);
@@ -313,12 +333,14 @@ export async function getTursoUsage(opts?: { forceRefresh?: boolean; thresholds?
     const syncLimit = plans?.bytesSyncedLimit ?? null;
     const syncPercent = pct(syncUsed, syncLimit);
 
-    // 요금 주기 잔여 일수
+    // 요금 주기 잔여 일س — Turso Platform API لا توضح تواريخ بدايتها ونهايتها مباشرة
     let daysRemaining: number | null = null;
     let cycleStart: string | null = null;
     let cycleEnd: string | null = null;
+    // محاولة قراءة التواريخ من الاستجابة إن كانت موجودة (دفاعياً)
     if (orgUsage?.cycleStart) cycleStart = orgUsage.cycleStart;
     if (orgUsage?.cycleEnd) cycleEnd = orgUsage.cycleEnd;
+    // تاريخ الدورة غير متوفر من Turso API مباشرة — نعرض النوع (شهري/سنوي) من الاشتراك بدلاً من تاريخ افتراضي
     if (cycleEnd) {
       const end = new Date(cycleEnd).getTime();
       daysRemaining = Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
@@ -356,8 +378,8 @@ export async function getTursoUsage(opts?: { forceRefresh?: boolean; thresholds?
         remaining: syncLimit != null && syncUsed != null ? Math.max(0, syncLimit - syncUsed) : null,
         status: computeStatus(syncPercent, thresholds.syncUsage),
       },
-      plan: { name: plans?.planName ?? null, type: plans?.planType ?? null },
-      billing: { cycleStart, cycleEnd, daysRemaining, lastUpdated: now },
+      plan: { name: subscription?.planName ?? plans?.planName ?? null, type: plans?.planType ?? null },
+      billing: { cycleStart, cycleEnd, daysRemaining, lastUpdated: now, timeline: subscription?.timeline ?? null, planId: subscription?.planId ?? null },
       health: { ...health, responseTimeMs },
       fetchedAt: now,
     };

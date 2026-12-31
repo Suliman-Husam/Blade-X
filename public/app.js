@@ -5072,9 +5072,9 @@ async function pageDbUsage() {
     <div class="panel db-plan-panel">
       <div class="panel-header"><div class="panel-title">📋 خطة Turso الحالية</div></div>
       <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">
-        <div class="card"><div class="label">الخطة الحالية</div><div class="value" style="font-size:18px">${escapeHtml(plan.name ?? 'غير متاح')}</div><div class="sub">${escapeHtml(plan.type ?? '—')}</div></div>
-        <div class="card"><div class="label">بداية دورة الفوترة</div><div class="value">${billing.cycleStart ? formatDateDb(billing.cycleStart) : 'غير متاح'}</div></div>
-        <div class="card"><div class="label">نهاية دورة الفوترة</div><div class="value">${billing.cycleEnd ? formatDateDb(billing.cycleEnd) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">الخطة الحالية</div><div class="value" style="font-size:18px">${escapeHtml(plan.name ?? 'غير متاح')}</div><div class="sub">${escapeHtml(plan.type ?? '—')}${billing.timeline ? ` · ${billing.timeline}` : ''}</div></div>
+        <div class="card"><div class="label">بداية دورة الفوترة</div><div class="value">${billing.cycleStart ? formatDateDb(billing.cycleStart) : 'غير متاح'}</div><div class="sub">${billing.cycleStart ? 'تاريخ البدء' : 'Turso API لا توضح تواريخ الدورة مباشرة · type: ' + escapeHtml(billing.timeline || '—')}</div></div>
+        <div class="card"><div class="label">نهاية دورة الفوترة</div><div class="value">${billing.cycleEnd ? formatDateDb(billing.cycleEnd) : 'غير متاح'}</div><div class="sub">${billing.cycleEnd ? 'تاريخ الانتهاء' : 'يتم التعيين تلقائياً في بداية كل فترة فوترة'}</div></div>
         <div class="card"><div class="label">أيام متبقية</div><div class="value">${billing.daysRemaining != null ? billing.daysRemaining : '—'}</div><div class="sub">يوم</div></div>
         <div class="card"><div class="label">آخر تحديث للاستخدام</div><div class="value">${usageAgo(data.fetchedAt)}</div><div class="sub">آخر تحديث</div></div>
         <div class="card"><div class="label">حالة الاتصال</div><div class="value">${health.connected ? 'متصل' : 'غير متاح'}</div><div class="sub">${health.responseTimeMs != null ? `استجابة ${health.responseTimeMs}ms` : '—'}</div></div>
@@ -5084,6 +5084,7 @@ async function pageDbUsage() {
         <button class="btn-secondary" onclick="navigate('dbanalytics')">📊 صفحة التفاصيل (التحليلات)</button>
         ${configured ? '' : `<button class="btn-secondary" onclick="showDbSetupHint()">ℹ️ إعداد الاتصال بـ Turso</button>`}
       </div>
+      ${!billing.cycleStart && !billing.cycleEnd ? `<div class="db-hint" style="margin-top:12px;font-size:12px;color:var(--text-mute)">⚠️ تواريخ بداية ونهاية دورة الفوترة غير متوفرة من Turso Platform API مباشرة — يتم عرض نوع الاشتراك (${escapeHtml(billing.timeline || '—')}) بدلاً من تواريخ افتراضية. جميع الأرقام الأخرى مستمدة من Turso رسمياً.</div>` : ''}
       <div class="db-hint" style="margin-top:12px;font-size:12px;color:var(--text-mute)">
         جميع الأرقام مستمدة مباشرة من Turso Platform API. إذا ظهر "غير متاح"، يرجى إعداد متغيرات TURSO_API_TOKEN و TURSO_ORGANIZATION في الخادم.
       </div>
@@ -5220,13 +5221,14 @@ async function pageDbAnalytics() {
     <div class="panel">
       <div class="panel-header"><div class="panel-title">📋 الخطة ودورة الفوترة</div></div>
       <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
-        <div class="card"><div class="label">الخطة الحالية</div><div class="value" style="font-size:17px">${escapeHtml(plan.name ?? 'غير متاح')}</div><div class="sub">${escapeHtml(plan.type ?? '—')}</div></div>
+        <div class="card"><div class="label">الخطة الحالية</div><div class="value" style="font-size:17px">${escapeHtml(plan.name ?? 'غير متاح')}</div><div class="sub">${escapeHtml(plan.type ?? '—')}${billing.timeline ? ` · ${billing.timeline}` : ''}</div></div>
         <div class="card"><div class="label">نوع الخطة</div><div class="value">${escapeHtml(plan.type ?? '—')}</div></div>
-        <div class="card"><div class="label">بداية الدورة</div><div class="value">${billing.cycleStart ? formatDateDb(billing.cycleStart) : 'غير متاح'}</div></div>
-        <div class="card"><div class="label">نهاية الدورة</div><div class="value">${billing.cycleEnd ? formatDateDb(billing.cycleEnd) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">بداية الدورة</div><div class="value">${billing.cycleStart ? formatDateDb(billing.cycleStart) : 'غير متاح'}</div><div class="sub" style="font-size:11px">${billing.cycleStart ? 'تاريخ البدء' : 'Turso API لا توضح تواريخ الدورة مباشرة · ' + escapeHtml(billing.timeline || '—')}</div></div>
+        <div class="card"><div class="label">نهاية الدورة</div><div class="value">${billing.cycleEnd ? formatDateDb(billing.cycleEnd) : 'غير متاح'}</div><div class="sub" style="font-size:11px">${billing.cycleEnd ? 'تاريخ الانتهاء' : 'يتم التعيين تلقائياً في بداية كل فترة'}</div></div>
         <div class="card"><div class="label">الأيام المتبقية</div><div class="value">${billing.daysRemaining != null ? billing.daysRemaining : '—'}</div></div>
         <div class="card"><div class="label">آخر تحديث</div><div class="value">${usageAgo(usage.fetchedAt)}</div></div>
       </div>
+      ${!billing.cycleStart && !billing.cycleEnd ? `<div class="empty" style="font-size:12px;color:var(--text-mute);margin-top:8px">⚠️ تواريخ دورة الفوترة غير متوفرة من Turso Platform API مباشرة — يتم عرض نوع الاشتراك (${escapeHtml(billing.timeline || '—')}) بدلاً من تواريخ افتراضية.</div>` : ''}
     </div>`;
 
   // الاتجاهات

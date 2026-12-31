@@ -1527,6 +1527,8 @@ app.get('/api/db/usage', requireAuth, async (_req: Request, res: Response) => {
         cycleEnd: usage.billing.cycleEnd,
         daysRemaining: usage.billing.daysRemaining,
         lastUpdated: usage.billing.lastUpdated,
+        timeline: usage.billing.timeline,
+        planId: usage.billing.planId,
       },
       health: {
         connected: usage.health.connected,
