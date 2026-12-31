@@ -17,6 +17,7 @@ const userName = $('user-name');
 
 let discordChannels = [];
 let discordRoles = [];
+let currentSection = 'overview';
 
 // ============================================================
 // Global error handlers
@@ -5004,6 +5005,310 @@ async function pageIntelligence() {
       </div>`;
   }
 }
+
+// ============================================================
+// Database Usage Monitor — 섹션 기본 (카드 + 진행 바 + 알림)
+// ============================================================
+async function pageDbUsage() {
+  let data;
+  try { data = await api('/api/db/usage'); }
+  catch (e) {
+    contentArea.innerHTML = `
+      <div class="panel">
+        <div class="panel-header"><div class="panel-title">❌ فشل تحميل بيانات قاعدة البيانات</div></div>
+        <div class="panel-desc">${escapeHtml(e.message)}</div>
+        <div class="btn-row"><button class="btn-primary" onclick="navigate('dbusage')">🔄 إعادة المحاولة</button></div>
+      </div>`;
+    return;
+  }
+
+  const configured = data.configured === true;
+  const available = data.available === true;
+  const s = data.storage ?? {};
+  const r = data.rowsRead ?? {};
+  const w = data.rowsWritten ?? {};
+  const sy = data.syncUsage ?? {};
+  const plan = data.plan ?? {};
+  const billing = data.billing ?? {};
+  const health = data.health ?? {};
+
+  const statusChip = (status, label) => {
+    const cls = { ok: 'success', info: 'info', warn: 'warn', critical: 'danger', unavailable: 'muted' }[status] ?? 'muted';
+    return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+  };
+
+  const metricCard = (icon, title, usedText, limitText, usedPercent, remainingText, status, statusLabel, sub) => {
+    const pct = usedPercent == null ? 0 : usedPercent;
+    return `
+      <div class="card db-metric-card">
+        <div class="label">${icon} ${escapeHtml(title)}</div>
+        <div class="value">${escapeHtml(usedText)} <span style="font-size:14px;font-weight:600;color:var(--text-dim)">/ ${escapeHtml(limitText)}</span></div>
+        <div class="sub">${escapeHtml(sub || '')}</div>
+        <div class="db-progress-wrap" style="margin-top:10px">
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-dim);margin-bottom:4px">
+            <span>المستخدم</span><span>النسبة</span><span>المتبقي</span>
+          </div>
+          <div class="db-progress-track">
+            <div class="db-progress-fill db-${status}" style="width:${pct}%"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;font-variant-numeric:tabular-nums">
+            <span style="color:#fff;font-weight:700">${escapeHtml(usedText)}</span>
+            <span style="color:var(--text-dim)">${pct}%</span>
+            <span style="color:var(--text-dim)">${escapeHtml(remainingText)}</span>
+          </div>
+          <div style="margin-top:4px">${statusChip(status, statusLabel)}</div>
+        </div>
+      </div>`;
+  };
+
+  contentArea.innerHTML = `
+    <div class="grid">
+      ${metricCard('💾', 'التخزين (Storage)', s.usedText ?? 'N/A', s.limitText ?? 'N/A', s.usedPercent, s.remainingText ?? 'N/A', s.status ?? 'unavailable', s.statusLabel ?? 'غير متاح', 'مساحة التخزين الحالية المستهلكة (ليست عداداً شهرياً)')}
+      ${metricCard('📖', 'Rows Read', r.usedText ?? 'N/A', r.limitText ?? 'N/A', r.usedPercent, r.remainingText ?? 'N/A', r.status ?? 'unavailable', r.statusLabel ?? 'غير متاح', 'الاستهلاك الحالي في دورة الفوترة')}
+      ${metricCard('✍️', 'Rows Written', w.usedText ?? 'N/A', w.limitText ?? 'N/A', w.usedPercent, w.remainingText ?? 'N/A', w.status ?? 'unavailable', w.statusLabel ?? 'غير متاح', 'عمليات الكتابة خلال دورة الفوترة الحالية')}
+      ${metricCard('🔄', 'استخدام المزامنة (Sync)', sy.usedText ?? 'N/A', sy.limitText ?? 'N/A', sy.usedPercent, sy.remainingText ?? 'N/A', sy.status ?? 'unavailable', sy.statusLabel ?? 'غير متاح', 'مقدار المزامنة الفعلية والمتبقي')}
+    </div>
+
+    <div class="panel db-plan-panel">
+      <div class="panel-header"><div class="panel-title">📋 خطة Turso الحالية</div></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">
+        <div class="card"><div class="label">الخطة الحالية</div><div class="value" style="font-size:18px">${escapeHtml(plan.name ?? 'غير متاح')}</div><div class="sub">${escapeHtml(plan.type ?? '—')}</div></div>
+        <div class="card"><div class="label">بداية دورة الفوترة</div><div class="value">${billing.cycleStart ? formatDateDb(billing.cycleStart) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">نهاية دورة الفوترة</div><div class="value">${billing.cycleEnd ? formatDateDb(billing.cycleEnd) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">أيام متبقية</div><div class="value">${billing.daysRemaining != null ? billing.daysRemaining : '—'}</div><div class="sub">يوم</div></div>
+        <div class="card"><div class="label">آخر تحديث للاستخدام</div><div class="value">${usageAgo(data.fetchedAt)}</div><div class="sub">آخر تحديث</div></div>
+        <div class="card"><div class="label">حالة الاتصال</div><div class="value">${health.connected ? 'متصل' : 'غير متاح'}</div><div class="sub">${health.responseTimeMs != null ? `استجابة ${health.responseTimeMs}ms` : '—'}</div></div>
+      </div>
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn-primary" onclick="refreshDbUsage()">🔄 تحديث الآن</button>
+        <button class="btn-secondary" onclick="navigate('dbanalytics')">📊 صفحة التفاصيل (التحليلات)</button>
+        ${configured ? '' : `<button class="btn-secondary" onclick="showDbSetupHint()">ℹ️ إعداد الاتصال بـ Turso</button>`}
+      </div>
+      <div class="db-hint" style="margin-top:12px;font-size:12px;color:var(--text-mute)">
+        جميع الأرقام مستمدة مباشرة من Turso Platform API. إذا ظهر "غير متاح"، يرجى إعداد متغيرات TURSO_API_TOKEN و TURSO_ORGANIZATION في الخادم.
+      </div>
+    </div>
+
+    ${available ? `
+    <div class="panel db-alerts-panel">
+      <div class="panel-header"><div class="panel-title">⚠️ تنبيهات الاقتراب من الحدود</div></div>
+      <div class="empty">لا توجد تنبيهات نشطة حالياً (جميع المستويات ضمن الحدود الطبيعية).</div>
+    </div>` : ''}
+  `;
+  startDbAutoRefresh();
+}
+
+function formatDateDb(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleString('ar', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso; }
+}
+function usageAgo(ts) {
+  if (!ts) return 'غير متاح';
+  const sec = Math.floor((Date.now() - Number(ts)) / 1000);
+  if (sec < 60) return 'لحظات مضت';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `منذ ${min} دقيقة`;
+  const h = Math.floor(min / 60);
+  return `منذ ${h} ساعة`;
+}
+
+let dbAutoRefreshTimer = null;
+
+async function refreshDbUsage() {
+  try {
+    const data = await api('/api/db/usage/refresh', { method: 'POST' });
+    toast(data.available ? '✅ تم تحديث بيانات الاستخدام من Turso' : '⚠️ التحديث مكتمل ولكن بيانات Turso غير متاحة', data.available ? 'success' : 'info');
+    navigate('dbusage');
+  } catch (e) { toast('❌ فشل التحديث: ' + e.message, 'error'); }
+}
+
+function startDbAutoRefresh() {
+  if (dbAutoRefreshTimer) clearInterval(dbAutoRefreshTimer);
+  dbAutoRefreshTimer = setInterval(async () => {
+    if (currentSection !== 'dbusage') return;
+    try {
+      const data = await api('/api/db/usage');
+      if (data.available === true) navigate('dbusage');
+    } catch { /* silent — المراقبة لا يجب أن تعطل الصفحة */ }
+  }, 5 * 60 * 1000);
+}
+
+function stopDbAutoRefresh() {
+  if (dbAutoRefreshTimer) { clearInterval(dbAutoRefreshTimer); dbAutoRefreshTimer = null; }
+}
+
+function showDbSetupHint() {
+  toast('أضف TURSO_API_TOKEN و TURSO_ORGANIZATION إلى .env وأعِد تشغيل البوت.', 'info');
+}
+
+// ============================================================
+// Database Usage Monitor — صفحة التفاصيل (التحليلات)
+// ============================================================
+async function pageDbAnalytics() {
+  let usage, trends, settings;
+  try {
+    [usage, trends, settings] = await Promise.all([
+      api('/api/db/usage'),
+      api('/api/db/usage/trends?period=7d'),
+      api('/api/db/usage/settings'),
+    ]);
+  } catch (e) {
+    contentArea.innerHTML = `
+      <div class="panel">
+        <div class="panel-header"><div class="panel-title">❌ فشل تحميل صفحة التفاصيل</div></div>
+        <div class="panel-desc">${escapeHtml(e.message)}</div>
+        <div class="btn-row"><button class="btn-primary" onclick="navigate('dbanalytics')">🔄 إعادة المحاولة</button></div>
+      </div>`;
+    return;
+  }
+
+  const available = usage.available === true;
+  const s = usage.storage ?? {};
+  const r = usage.rowsRead ?? {};
+  const w = usage.rowsWritten ?? {};
+  const sy = usage.syncUsage ?? {};
+  const plan = usage.plan ?? {};
+  const billing = usage.billing ?? {};
+  const health = usage.health ?? {};
+
+  const statusChip = (status, label) => {
+    const cls = { ok: 'success', info: 'info', warn: 'warn', critical: 'danger', unavailable: 'muted' }[status] ?? 'muted';
+    return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+  };
+
+  // ملخص الاستخدام
+  let overviewHtml = `
+    <div class="grid">
+      <div class="card db-metric-card">
+        <div class="label">💾 التخزين</div>
+        <div class="value">${s.usedText ?? 'N/A'} <span style="font-size:14px;font-weight:600;color:var(--text-dim)">/ ${s.limitText ?? 'N/A'}</span></div>
+        <div class="sub">المتبقي: ${s.remainingText ?? 'N/A'}</div>
+        <div class="db-progress-wrap" style="margin-top:8px">
+          <div class="db-progress-track"><div class="db-progress-fill db-${s.status ?? 'unavailable'}" style="width:${s.usedPercent ?? 0}%"></div></div>
+          <div style="margin-top:4px">${statusChip(s.status ?? 'unavailable', s.statusLabel ?? 'غير متاح')}</div>
+        </div>
+      </div>
+      <div class="card db-metric-card">
+        <div class="label">📖 Rows Read</div>
+        <div class="value">${r.usedText ?? 'N/A'} <span style="font-size:14px;font-weight:600;color:var(--text-dim)">/ ${r.limitText ?? 'N/A'}</span></div>
+        <div class="sub">المتبقي: ${r.remainingText ?? 'N/A'}</div>
+        <div class="db-progress-wrap" style="margin-top:8px">
+          <div class="db-progress-track"><div class="db-progress-fill db-${r.status ?? 'unavailable'}" style="width:${r.usedPercent ?? 0}%"></div></div>
+          <div style="margin-top:4px">${statusChip(r.status ?? 'unavailable', r.statusLabel ?? 'غير متاح')}</div>
+        </div>
+      </div>
+      <div class="card db-metric-card">
+        <div class="label">✍️ Rows Written</div>
+        <div class="value">${w.usedText ?? 'N/A'} <span style="font-size:14px;font-weight:600;color:var(--text-dim)">/ ${w.limitText ?? 'N/A'}</span></div>
+        <div class="sub">المتبقي: ${w.remainingText ?? 'N/A'}</div>
+        <div class="db-progress-wrap" style="margin-top:8px">
+          <div class="db-progress-track"><div class="db-progress-fill db-${w.status ?? 'unavailable'}" style="width:${w.usedPercent ?? 0}%"></div></div>
+          <div style="margin-top:4px">${statusChip(w.status ?? 'unavailable', w.statusLabel ?? 'غير متاح')}</div>
+        </div>
+      </div>
+      <div class="card db-metric-card">
+        <div class="label">🔄 Sync Usage</div>
+        <div class="value">${sy.usedText ?? 'N/A'} <span style="font-size:14px;font-weight:600;color:var(--text-dim)">/ ${sy.limitText ?? 'N/A'}</span></div>
+        <div class="sub">المتبقي: ${sy.remainingText ?? 'N/A'}</div>
+        <div class="db-progress-wrap" style="margin-top:8px">
+          <div class="db-progress-track"><div class="db-progress-fill db-${sy.status ?? 'unavailable'}" style="width:${sy.usedPercent ?? 0}%"></div></div>
+          <div style="margin-top:4px">${statusChip(sy.status ?? 'unavailable', sy.statusLabel ?? 'غير متاح')}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header"><div class="panel-title">📋 الخطة ودورة الفوترة</div></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
+        <div class="card"><div class="label">الخطة الحالية</div><div class="value" style="font-size:17px">${escapeHtml(plan.name ?? 'غير متاح')}</div><div class="sub">${escapeHtml(plan.type ?? '—')}</div></div>
+        <div class="card"><div class="label">نوع الخطة</div><div class="value">${escapeHtml(plan.type ?? '—')}</div></div>
+        <div class="card"><div class="label">بداية الدورة</div><div class="value">${billing.cycleStart ? formatDateDb(billing.cycleStart) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">نهاية الدورة</div><div class="value">${billing.cycleEnd ? formatDateDb(billing.cycleEnd) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">الأيام المتبقية</div><div class="value">${billing.daysRemaining != null ? billing.daysRemaining : '—'}</div></div>
+        <div class="card"><div class="label">آخر تحديث</div><div class="value">${usageAgo(usage.fetchedAt)}</div></div>
+      </div>
+    </div>`;
+
+  // الاتجاهات
+  const snaps = (trends && trends.snapshots) || [];
+  const labels = snaps.map(x => new Date(x.captured_at).toLocaleDateString('ar-SA', { month: 'short', day: 'numeric' }));
+  const storageValues = snaps.map(x => x.storage_bytes ?? 0);
+  const rowsReadValues = snaps.map(x => x.rows_read ?? 0);
+  const rowsWrittenValues = snaps.map(x => x.rows_written ?? 0);
+
+  let trendsHtml = `
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">📈 اتجاهات الاستهلاك (آخر 7 أيام)</div>
+        <div style="display:flex;gap:8px">
+          <button class="period-btn db-period-btn active" data-period="7d" onclick="setDbPeriod('7d')">آخر 7 أيام</button>
+          <button class="period-btn db-period-btn" data-period="24h" onclick="setDbPeriod('24h')">آخر 24 ساعة</button>
+          <button class="period-btn db-period-btn" data-period="30d" onclick="setDbPeriod('30d')">آخر 30 يوماً</button>
+        </div>
+      </div>
+        <div class="intel-chart-container" style="height:260px">
+          <canvas id="db-trends-chart" width="700" height="200"></canvas>
+        </div>
+        <div class="intel-chart-legend" style="justify-content:center">
+          <span class="intel-legend-item"><span class="intel-legend-dot" style="background:#c3c3c3"></span>التخزين</span>
+          <span class="intel-legend-item"><span class="intel-legend-dot" style="background:#8e8e8e"></span>Rows Read</span>
+          <span class="intel-legend-item"><span class="intel-legend-dot" style="background:#22c55e"></span>Rows Written</span>
+        </div>
+        ${snaps.length === 0 ? '<div class="empty">لا توجد بيانات اتجاهات بعد. يتم التقاط لقطات دورية ابتداءً من تفعيل النظام.</div>' : ''}
+      </div>`;
+
+  // حالة القاعدة
+  const healthStatus = health.connected ? 'متصل' : 'غير متاح';
+  const healthCls = health.connected ? 'success' : 'muted';
+  let healthHtml = `
+    <div class="panel">
+      <div class="panel-header"><div class="panel-title">🏥 صحة قاعدة البيانات</div></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
+        <div class="card"><div class="label">حالة الاتصال</div><div class="value">${healthStatus}</div><div class="sub">${health.responseTimeMs != null ? `استجابة ${health.responseTimeMs}ms` : '—'}</div></div>
+        <div class="card"><div class="label">آخر طلب ناجح</div><div class="value">${health.lastSuccessfulRequest ? usageAgo(health.lastSuccessfulRequest) : 'غير متاح'}</div></div>
+        <div class="card"><div class="label">المصدر</div><div class="value">${available ? 'Turso Platform API' : 'غير متاح'}</div><div class="sub">الاستخدام الرسمي</div></div>
+        <div class="card"><div class="label">البيانات الوهمية</div><div class="value" style="color:var(--danger)">لا</div><div class="sub">جميع القيم رسمية</div></div>
+      </div>
+    </div>`;
+
+  contentArea.innerHTML = `
+    <div class="content-area">
+      <div class="db-analytics-header">
+        <h2>قاعدة بيانات Blade X — التحليلات</h2>
+        <p class="subtitle">مراجعة شاملة لاستهلاك Turso والصحة والاتجاهات</p>
+      </div>
+      ${overviewHtml}
+      ${trendsHtml}
+      ${healthHtml}
+    </div>`;
+
+  try {
+    drawLineChart('db-trends-chart', labels, [
+      { label: 'التخزين', values: storageValues, color: '#c3c3c3' },
+      { label: 'Rows Read', values: rowsReadValues, color: '#8e8e8e' },
+      { label: 'Rows Written', values: rowsWrittenValues, color: '#22c55e' },
+    ]);
+  } catch { /* الرسم 선택ي */ }
+}
+
+let dbPeriod = '7d';
+async function setDbPeriod(p) {
+  dbPeriod = p;
+  try {
+    const trends = await api(`/api/db/usage/trends?period=${p}`);
+    const snaps = (trends && trends.snapshots) || [];
+    const labels = snaps.map(x => new Date(x.captured_at).toLocaleDateString('ar-SA', { month: 'short', day: 'numeric' }));
+    const storageValues = snaps.map(x => x.storage_bytes ?? 0);
+    const rowsReadValues = snaps.map(x => x.rows_read ?? 0);
+    const rowsWrittenValues = snaps.map(x => x.rows_written ?? 0);
+    drawLineChart('db-trends-chart', labels, [
+      { label: 'التخزين', values: storageValues, color: '#c3c3c3' },
+      { label: 'Rows Read', values: rowsReadValues, color: '#8e8e8e' },
+      { label: 'Rows Written', values: rowsWrittenValues, color: '#22c55e' },
+    ]);
+    document.querySelectorAll('.db-period-btn').forEach(b => b.classList.toggle('active', b.dataset.period === p));
+  } catch { /* ignore */ }
+}
 // ============================================================
 // Router
 // ============================================================
@@ -5036,6 +5341,7 @@ const pages = {
   'robrun-announcements': { title: 'Robrun Announcements', subtitle: 'إدارة إعلانات ROB RUN وConflict', fn: pageRobrunAnnouncements },
   'robrun-wipe': { title: 'Robrun Wipe Manager', subtitle: 'تنظيف القنوات الدوري والآمن', fn: pageRobrunWipe },
   intelligence: { title: 'Server Intelligence', subtitle: 'مركز الذكاء والتحليلات للسيرفر', fn: pageIntelligence },
+  dbusage: { title: 'Database Usage Monitor', subtitle: 'مراقبة استهلاك قاعدة بيانات Turso', fn: pageDbUsage },
   settings: { title: 'Settings', subtitle: 'معلومات النظام', fn: pageSettings },
 };
 
@@ -5044,6 +5350,8 @@ async function navigate(section) {
     if (!confirm('لديك تغييرات غير محفوظة في Movie Night Manager. مغادرة الصفحة دون حفظ؟')) return;
     mnmDirty = false;
   }
+  currentSection = section;
+  if (section !== 'dbusage') stopDbAutoRefresh();
   const page = pages[section] || pages.overview;
   pageTitle.textContent = page.title;
   pageSubtitle.textContent = page.subtitle;

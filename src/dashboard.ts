@@ -24,6 +24,8 @@ import {
   getIntelligenceSetting, setIntelligenceSetting, getAllIntelligenceSettings,
   getHourlyActivity, getDailyMemberSnapshots, getRoleUsageSnapshots,
   createWeeklyReport, getWeeklyReports, getWeeklyReport, deleteWeeklyReport,
+  getDbUsageSettings, setDbUsageSettings, recordDbUsageSnapshot, getDbUsageSnapshots,
+  getDbUsageAlertLevel, setDbUsageAlertLevel,
   default as db,
 } from './database.js';
 import { getTextsByPrefix } from './texts.js';
@@ -42,6 +44,7 @@ import { sendViaBot, validatePayload, type BuilderPayload } from './messageBuild
 import { saveConfig as saveNukeConfig, runAntiNukeSimulation } from './antiNuke.js';
 import { updateSelfRoleFull, publishRolePanel } from './selfRoles.js';
 import { getStorageUsage } from './mediaStorage.js';
+import { getTursoUsage, tursoIsConfigured, formatBytes, formatNumber, type TursoUsage, type Thresholds } from './tursoUsage.js';
 import { invalidateMediaEmojiCache } from './mediaShow.js';
 import { registerRobrunRoutes } from './robrun/dashboard.js';
 import { registerMovieNightManagerRoutes } from './movieNightManager/dashboard.js';
@@ -1362,6 +1365,235 @@ app.post('/api/intelligence/settings', requireAuth, async (req, res: Response) =
     await setIntelligenceSetting('intelligence_keep_reports', String(keepReports ?? true));
     res.json({ ok: true });
   } catch (e: any) { res.status(500).json({ error: e?.message ?? 'failed' }); }
+});
+
+// ============================================================
+// Database Usage Monitor — Turso 실 사용량 (스마트 DB 관리 정책)
+// 모든 메트릭은 Turso Platform API에서 조회. 프론트엔드에 토큰 노출 금지.
+// ============================================================
+
+function metricStatusLabel(status: TursoUsage['storage']['status']): string {
+  switch (status) {
+    case 'critical': return 'تحذير حرج';
+    case 'warn': return 'استهلاك متوسط';
+    case 'info': return 'تنبيه معلوماتي';
+    case 'ok': return 'طبيعي';
+    default: return 'غير متاح';
+  }
+}
+
+function defaultThresholds(): Thresholds {
+  return JSON.parse(JSON.stringify({
+    storage: { info: 50, warn: 70, critical: 85, danger: 95 },
+    rowsRead: { info: 50, warn: 70, critical: 85, danger: 95 },
+    rowsWritten: { info: 50, warn: 70, critical: 85, danger: 95 },
+    syncUsage: { info: 50, warn: 70, critical: 85, danger: 95 },
+  }));
+}
+
+async function loadDbUsageThresholds(): Promise<Thresholds> {
+  try {
+    const settings = await getDbUsageSettings();
+    const raw = settings.db_usage_thresholds;
+    if (!raw) return defaultThresholds();
+    const parsed = JSON.parse(raw) as Partial<Thresholds>;
+    const def = defaultThresholds();
+    return {
+      storage: { ...def.storage, ...parsed.storage },
+      rowsRead: { ...def.rowsRead, ...parsed.rowsRead },
+      rowsWritten: { ...def.rowsWritten, ...parsed.rowsWritten },
+      syncUsage: { ...def.syncUsage, ...parsed.syncUsage },
+    };
+  } catch { return defaultThresholds(); }
+}
+
+function alertLevel(status: TursoUsage['storage']['status']): number {
+  switch (status) {
+    case 'critical': return 3;
+    case 'warn': return 2;
+    case 'info': return 1;
+    default: return 0;
+  }
+}
+
+async function evaluateAndRecordAlerts(usage: TursoUsage, settings: Record<string, string>): Promise<{ alerts: { metric: string; level: number; label: string }[] }> {
+  const enabled = settings.db_usage_alerts_enabled !== 'false';
+  const metrics: { key: string; label: string; status: TursoUsage['storage']['status'] }[] = [
+    { key: 'storage', label: 'التخزين', status: usage.storage.status },
+    { key: 'rows_read', label: 'Rows Read', status: usage.rowsRead.status },
+    { key: 'rows_written', label: 'Rows Written', status: usage.rowsWritten.status },
+    { key: 'bytes_synced', label: 'Sync Usage', status: usage.syncUsage.status },
+  ];
+
+  const alerts: { metric: string; level: number; label: string }[] = [];
+  const now = Date.now();
+
+  for (const m of metrics) {
+    const level = alertLevel(m.status);
+    const current = await getDbUsageAlertLevel(m.key);
+    if (enabled && level > 0 && level > current.lastLevel) {
+      alerts.push({ metric: m.key, level, label: m.label });
+      await setDbUsageAlertLevel(m.key, level, now);
+    } else if (level === 0 && current.lastLevel > 0) {
+      // 사용량이 정상으로 돌아오면 알림 레벨 리셋 (재알림 가능)
+      await setDbUsageAlertLevel(m.key, 0, now);
+    }
+  }
+
+  // 사용량이 감소하여 이전 알림보다 낮은 수준이면, 재알림 여지를 위해 기준치만 낮춤 (lastLevel 유지하지 않음)
+  return { alerts };
+}
+
+app.get('/api/db/usage', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const configured = tursoIsConfigured();
+    const settings = await getDbUsageSettings();
+    const force = (_req.query.refresh as string) === '1';
+    const usage = await getTursoUsage({ forceRefresh: force, thresholds: await loadDbUsageThresholds() });
+
+    if (usage.available) {
+      // 스냅샷 기록 (트렌드용, 가벼운 쓰기 한 번)
+      try {
+        await recordDbUsageSnapshot({
+          captured_at: Date.now(),
+          storage_bytes: usage.storage.usedBytes,
+          rows_read: usage.rowsRead.used,
+          rows_written: usage.rowsWritten.used,
+          bytes_synced: usage.syncUsage.used,
+        });
+      } catch { /* 스냅샷 실패는 주 기능에 영향 없음 */ }
+
+      // 알림 평가
+      const { alerts } = await evaluateAndRecordAlerts(usage, settings);
+      if (alerts.length > 0) {
+        console.log(`[Blade X] 📊 DB 사용량 알림: ${alerts.map(a => `${a.label} 레벨 ${a.level}`).join(', ')}`);
+      }
+    }
+
+    res.json({
+      ok: true,
+      configured,
+      available: usage.available,
+      source: usage.source,
+      error: usage.error,
+      fetchedAt: usage.fetchedAt,
+      storage: {
+        used: usage.storage.usedBytes,
+        limit: usage.storage.limitBytes,
+        usedPercent: usage.storage.usedPercent,
+        remaining: usage.storage.remainingBytes,
+        status: usage.storage.status,
+        statusLabel: metricStatusLabel(usage.storage.status),
+        usedText: formatBytes(usage.storage.usedBytes),
+        limitText: formatBytes(usage.storage.limitBytes),
+        remainingText: formatBytes(usage.storage.remainingBytes),
+      },
+      rowsRead: {
+        used: usage.rowsRead.used,
+        limit: usage.rowsRead.limit,
+        usedPercent: usage.rowsRead.usedPercent,
+        remaining: usage.rowsRead.remaining,
+        status: usage.rowsRead.status,
+        statusLabel: metricStatusLabel(usage.rowsRead.status),
+        usedText: formatNumber(usage.rowsRead.used),
+        limitText: formatNumber(usage.rowsRead.limit),
+        remainingText: formatNumber(usage.rowsRead.remaining),
+      },
+      rowsWritten: {
+        used: usage.rowsWritten.used,
+        limit: usage.rowsWritten.limit,
+        usedPercent: usage.rowsWritten.usedPercent,
+        remaining: usage.rowsWritten.remaining,
+        status: usage.rowsWritten.status,
+        statusLabel: metricStatusLabel(usage.rowsWritten.status),
+        usedText: formatNumber(usage.rowsWritten.used),
+        limitText: formatNumber(usage.rowsWritten.limit),
+        remainingText: formatNumber(usage.rowsWritten.remaining),
+      },
+      syncUsage: {
+        used: usage.syncUsage.used,
+        limit: usage.syncUsage.limit,
+        usedPercent: usage.syncUsage.usedPercent,
+        remaining: usage.syncUsage.remaining,
+        status: usage.syncUsage.status,
+        statusLabel: metricStatusLabel(usage.syncUsage.status),
+        usedText: formatBytes(usage.syncUsage.used),
+        limitText: formatBytes(usage.syncUsage.limit),
+        remainingText: formatBytes(usage.syncUsage.remaining),
+      },
+      plan: { name: usage.plan.name, type: usage.plan.type },
+      billing: {
+        cycleStart: usage.billing.cycleStart,
+        cycleEnd: usage.billing.cycleEnd,
+        daysRemaining: usage.billing.daysRemaining,
+        lastUpdated: usage.billing.lastUpdated,
+      },
+      health: {
+        connected: usage.health.connected,
+        lastSuccessfulRequest: usage.health.lastSuccessfulRequest,
+        responseTimeMs: usage.health.responseTimeMs,
+      },
+    });
+  } catch (e: any) {
+    console.error('[Blade X] ❌ /api/db/usage:', e);
+    res.status(500).json({ ok: false, error: e?.message ?? 'failed' });
+  }
+});
+
+app.get('/api/db/usage/settings', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const settings = await getDbUsageSettings();
+    const thresholds = await loadDbUsageThresholds();
+    res.json({
+      ok: true,
+      thresholds,
+      refreshIntervalMs: Number(settings.db_usage_refresh_interval_ms ?? 300000),
+      alertsEnabled: settings.db_usage_alerts_enabled !== 'false',
+      alertDmEnabled: settings.db_usage_alert_dm_enabled === 'true',
+      alertChannelId: settings.db_usage_alert_channel_id ?? null,
+    });
+  } catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
+});
+
+app.post('/api/db/usage/settings', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { thresholds, refreshIntervalMs, alertsEnabled, alertDmEnabled, alertChannelId } = req.body as {
+      thresholds?: Partial<Thresholds>; refreshIntervalMs?: number; alertsEnabled?: boolean; alertDmEnabled?: boolean; alertChannelId?: string | null;
+    };
+    const values: Record<string, string> = {};
+    if (thresholds) values.db_usage_thresholds = JSON.stringify(thresholds);
+    if (typeof refreshIntervalMs === 'number') values.db_usage_refresh_interval_ms = String(Math.max(60000, refreshIntervalMs));
+    if (typeof alertsEnabled === 'boolean') values.db_usage_alerts_enabled = alertsEnabled ? 'true' : 'false';
+    if (typeof alertDmEnabled === 'boolean') values.db_usage_alert_dm_enabled = alertDmEnabled ? 'true' : 'false';
+    if (alertChannelId !== undefined) values.db_usage_alert_channel_id = String(alertChannelId ?? '');
+    await setDbUsageSettings(values);
+    res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
+});
+
+app.get('/api/db/usage/trends', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const now = Date.now();
+    const period = String(req.query.period ?? '7d');
+    let fromMs: number;
+    switch (period) {
+      case '24h': fromMs = now - 24 * 60 * 60 * 1000; break;
+      case '30d': fromMs = now - 30 * 24 * 60 * 60 * 1000; break;
+      default: fromMs = now - 7 * 24 * 60 * 60 * 1000; break;
+    }
+    const snaps = await getDbUsageSnapshots(fromMs, now);
+    res.json({ ok: true, period, from: fromMs, to: now, snapshots: snaps });
+  } catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
+});
+
+app.post('/api/db/usage/refresh', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const usage = await getTursoUsage({ forceRefresh: true, thresholds: await loadDbUsageThresholds() });
+    if (usage.available) {
+      try { await recordDbUsageSnapshot({ captured_at: Date.now(), storage_bytes: usage.storage.usedBytes, rows_read: usage.rowsRead.used, rows_written: usage.rowsWritten.used, bytes_synced: usage.syncUsage.used }); } catch { /* ignore */ }
+    }
+    res.json({ ok: true, available: usage.available, source: usage.source, error: usage.error, fetchedAt: usage.fetchedAt });
+  } catch (e: any) { res.status(500).json({ ok: false, error: e?.message ?? 'failed' }); }
 });
 
 // ============================================================

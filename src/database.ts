@@ -71,7 +71,10 @@ export async function initDatabase(): Promise<void> {
   `CREATE TABLE IF NOT EXISTS hourly_activity (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT NOT NULL, date TEXT NOT NULL, hour INTEGER NOT NULL, message_count INTEGER DEFAULT 0, created_at INTEGER NOT NULL, UNIQUE(channel_id, date, hour))`,
   `CREATE TABLE IF NOT EXISTS daily_member_snapshot (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, member_count INTEGER NOT NULL, human_count INTEGER NOT NULL, bot_count INTEGER NOT NULL, joined INTEGER DEFAULT 0, left INTEGER DEFAULT 0, created_at INTEGER NOT NULL, UNIQUE(date))`,
   `CREATE TABLE IF NOT EXISTS role_usage_snapshot (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, role_id TEXT NOT NULL, role_name TEXT NOT NULL, color INTEGER DEFAULT 0, member_count INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(date, role_id))`,
-  `CREATE TABLE IF NOT EXISTS weekly_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, week_start TEXT NOT NULL, week_end TEXT NOT NULL, report_data TEXT NOT NULL, generated_at INTEGER NOT NULL, generated_by TEXT, status TEXT DEFAULT 'completed', UNIQUE(week_start))`
+  `CREATE TABLE IF NOT EXISTS weekly_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, week_start TEXT NOT NULL, week_end TEXT NOT NULL, report_data TEXT NOT NULL, generated_at INTEGER NOT NULL, generated_by TEXT, status TEXT DEFAULT 'completed', UNIQUE(week_start))`,
+  `CREATE TABLE IF NOT EXISTS db_usage_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS db_usage_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, captured_at INTEGER NOT NULL, storage_bytes INTEGER, rows_read INTEGER, rows_written INTEGER, bytes_synced INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS db_usage_alerts (metric TEXT PRIMARY KEY, last_level INTEGER NOT NULL DEFAULT 0, last_sent_at INTEGER NOT NULL DEFAULT 0)`
   ];
 
   for (const query of schemaQueries) {
@@ -884,6 +887,59 @@ export async function getWeeklyReport(weekStart: string): Promise<any | undefine
 export async function deleteWeeklyReport(weekStart: string): Promise<boolean> {
   const res = await client.execute({ sql: 'DELETE FROM weekly_reports WHERE week_start = ?', args: [weekStart] });
   return (res.rowsAffected ?? 0) > 0;
+}
+
+// ============================================================
+// Database Usage Monitor — Smart Database Management
+// - 최소한의 스냅샷만 보관 (트렌드용). Turso 공식 사용량은 백엔드에서 Turso Platform API로 조회.
+// ============================================================
+export interface DbUsageSetting { key: string; value: string; }
+export async function getDbUsageSettings(): Promise<Record<string, string>> {
+  const res = await client.execute('SELECT key, value FROM db_usage_settings');
+  const out: Record<string, string> = {};
+  for (const row of res.rows) out[String(row.key)] = String(row.value);
+  return out;
+}
+export async function setDbUsageSetting(key: string, value: string): Promise<void> {
+  await client.execute({
+    sql: 'INSERT INTO db_usage_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    args: [key, value],
+  });
+}
+export async function setDbUsageSettings(values: Record<string, string>): Promise<void> {
+  for (const [k, v] of Object.entries(values)) {
+    await client.execute({
+      sql: 'INSERT INTO db_usage_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      args: [k, v],
+    });
+  }
+}
+export interface DbUsageSnapshot { id?: number; captured_at: number; storage_bytes?: number | null; rows_read?: number | null; rows_written?: number | null; bytes_synced?: number | null; }
+export async function recordDbUsageSnapshot(snap: DbUsageSnapshot): Promise<number> {
+  const res = await client.execute({
+    sql: 'INSERT INTO db_usage_snapshots (captured_at, storage_bytes, rows_read, rows_written, bytes_synced) VALUES (?, ?, ?, ?, ?)',
+    args: [snap.captured_at, snap.storage_bytes ?? null, snap.rows_read ?? null, snap.rows_written ?? null, snap.bytes_synced ?? null],
+  });
+  return Number(res.lastInsertRowid);
+}
+export async function getDbUsageSnapshots(fromMs: number, toMs: number): Promise<DbUsageSnapshot[]> {
+  const res = await client.execute({
+    sql: 'SELECT id, captured_at, storage_bytes, rows_read, rows_written, bytes_synced FROM db_usage_snapshots WHERE captured_at >= ? AND captured_at <= ? ORDER BY captured_at ASC',
+    args: [fromMs, toMs],
+  });
+  return res.rows.map(r => ({ id: Number(r.id), captured_at: Number(r.captured_at), storage_bytes: r.storage_bytes as number | null, rows_read: r.rows_read as number | null, rows_written: r.rows_written as number | null, bytes_synced: r.bytes_synced as number | null }));
+}
+export async function getDbUsageAlertLevel(metric: string): Promise<{ lastLevel: number; lastSentAt: number }> {
+  const res = await client.execute({ sql: 'SELECT last_level, last_sent_at FROM db_usage_alerts WHERE metric = ?', args: [metric] });
+  const row = res.rows[0];
+  if (!row) return { lastLevel: 0, lastSentAt: 0 };
+  return { lastLevel: Number(row.last_level ?? 0), lastSentAt: Number(row.last_sent_at ?? 0) };
+}
+export async function setDbUsageAlertLevel(metric: string, level: number, sentAt: number): Promise<void> {
+  await client.execute({
+    sql: 'INSERT INTO db_usage_alerts (metric, last_level, last_sent_at) VALUES (?, ?, ?) ON CONFLICT(metric) DO UPDATE SET last_level = excluded.last_level, last_sent_at = excluded.last_sent_at',
+    args: [metric, level, sentAt],
+  });
 }
 
 export async function closeDatabase(): Promise<void> {

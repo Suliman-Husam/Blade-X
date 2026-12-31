@@ -2279,3 +2279,117 @@ button {
   .intel-card-value { font-size: 20px; }
   .intel-report-stats { grid-template-columns: 1fr 1fr; }
 }
+
+/* =====================================================
+   Database Usage Monitor — Blade X Identity
+   Palette: #2a2a2a · #8e8e8e · #ffffff · #c3c3c3
+   ===================================================== */
+.db-analytics-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.db-analytics-header h2 {
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+  letter-spacing: -0.4px;
+  margin: 0;
+}
+.db-analytics-header .subtitle {
+  font-size: 13.5px;
+  color: var(--text-dim);
+}
+
+.db-metric-card { position: relative; overflow: hidden; }
+.db-metric-card .label {
+  font-size: 12px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: .8px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.db-metric-card .value {
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+  letter-spacing: -0.5px;
+  line-height: 1.2;
+}
+.db-metric-card .sub {
+  font-size: 12.5px;
+  color: var(--text-mute);
+  margin-top: 4px;
+}
+
+.db-progress-wrap { margin-top: 10px; }
+.db-progress-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #222222;
+  border: 1px solid rgba(142, 142, 142, .22);
+  overflow: hidden;
+  direction: ltr;
+}
+.db-progress-fill {
+  position: relative;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5c5c5c 0%, #8e8e8e 65%, #c3c3c3 100%);
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1), background .25s ease, box-shadow .25s ease;
+  overflow: hidden;
+}
+.db-progress-fill.db-ok { background: linear-gradient(90deg, #22c55e 0%, #16a34a 100%); box-shadow: 0 0 10px rgba(34, 197, 94, .25); }
+.db-progress-fill.db-info { background: linear-gradient(90deg, #3b82f6 0%, #2563eb 100%); box-shadow: 0 0 10px rgba(59, 130, 246, .25); }
+.db-progress-fill.db-warn { background: linear-gradient(90deg, #f59e0b 0%, #d97706 100%); box-shadow: 0 0 12px rgba(245, 158, 11, .3); }
+.db-progress-fill.db-critical { background: linear-gradient(90deg, #ef4444 0%, #b91c1c 100%); box-shadow: 0 0 14px rgba(239, 68, 68, .35); }
+.db-progress-fill.db-unavailable { background: linear-gradient(90deg, #4a4a4a 0%, #3a3a3a 100%); }
+
+.db-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, .22) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: dbBarShimmer 2.8s ease-in-out infinite;
+}
+@keyframes dbBarShimmer {
+  0% { transform: translateX(-100%); }
+  65%, 100% { transform: translateX(120%); }
+}
+
+.db-plan-panel, .db-alerts-panel { margin-top: 0; }
+.db-hint { border-top: 1px solid var(--border-soft); padding-top: 10px; }
+
+.db-period-btn {
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all .15s ease;
+}
+.db-period-btn:hover { background: var(--bg-hover); color: var(--text); }
+.db-period-btn.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .db-analytics-header h2 { font-size: 18px; }
+  .db-metric-card .value { font-size: 18px; }
+  .intel-chart-container { height: 200px; }
+}
